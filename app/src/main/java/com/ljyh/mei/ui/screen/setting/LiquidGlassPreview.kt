@@ -449,7 +449,7 @@ private fun LiquidGlassPreviewCard() {
                         playEntrance = oakRidgeUnlocked,
                         cursorVisible = cursorVisible,
                         contentColor = LocalGlassContentColor.current ?: colors.content,
-                        modifier = Modifier.padding(horizontal = GlasmioFloatingSearchFieldPadding),
+                        modifier = Modifier.padding(horizontal = PreviewSearchFieldHorizontalPadding),
                     )
                 }
             }
@@ -495,6 +495,21 @@ private fun AppleParkPreviewSection(
     }
 }
 
+private val PreviewSearchFieldHorizontalPadding = 10.dp
+
+@Composable
+private fun PreviewSearchFieldIcon(tint: Color) {
+    SfIcon(
+        "magnifyingglass",
+        null,
+        modifier = Modifier.width(20.dp),
+        size = 16.dp,
+        tint = tint,
+        weight = FontWeight.Medium,
+    )
+    Spacer(Modifier.width(4.dp))
+}
+
 @Composable
 private fun OakRidgeRevealField(
     revealedCount: Int,
@@ -507,7 +522,7 @@ private fun OakRidgeRevealField(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        GlasmioFloatingSearchFieldIcon(contentColor)
+        PreviewSearchFieldIcon(contentColor)
         if (revealedCount <= 0) {
             Text(
                 text = "Search",

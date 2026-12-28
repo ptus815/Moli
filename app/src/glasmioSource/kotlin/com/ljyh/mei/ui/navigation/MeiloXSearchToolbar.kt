@@ -1,5 +1,6 @@
 package com.ljyh.mei.ui.navigation
 
+import android.annotation.SuppressLint
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -128,7 +129,7 @@ internal fun MeiloXSearchToolbar(
                     layout(maxWidth, envelopeHeight) { placeable.place(x, bottom - height) }
                 },
         ) {
-            CompositionLocalProvider(LocalGlasmioFloatingSearchToolbar provides !topAligned) {
+            ProvideFloatingSearchToolbarStyle(floating = !topAligned) {
                 GlasmioSearchToolbar(
                     query = query,
                     onQueryChange = onQueryChange,
@@ -155,4 +156,14 @@ internal fun floatingSearchSideMargin(imeBottom: Int, sourceBottom: Int, targetB
     val fullHeight = maxOf(sourceBottom, targetBottom, 1)
     val fraction = (imeBottom.toFloat() / fullHeight).coerceAtMost(1f)
     return resting + (keyboard - resting) * fraction
+}
+
+// GlasmioSearchToolbar reads floating-bar styling only from LocalGlasmioFloatingSearchToolbar.
+@SuppressLint("RestrictedApi")
+@Composable
+private fun ProvideFloatingSearchToolbarStyle(
+    floating: Boolean,
+    content: @Composable () -> Unit,
+) {
+    CompositionLocalProvider(LocalGlasmioFloatingSearchToolbar provides floating, content = content)
 }
