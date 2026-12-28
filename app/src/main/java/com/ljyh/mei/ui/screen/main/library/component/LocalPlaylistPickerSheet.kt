@@ -29,7 +29,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import timber.log.Timber
 
-/** Only matched catalog IDs can be submitted to a writable playlist. */
+/** Links a local song to a playlist on this device without cloud matching or writes. */
 @Composable
 internal fun LocalPlaylistPickerSheet(
     song: Song,
@@ -74,9 +74,8 @@ internal fun LocalPlaylistPickerSheet(
         saving = true
         scope.launch {
             try {
-                val added = model.addLocalSong(ref, song)
+                val added = model.addLocalSong(ref, song, state)
                 val message = when (added) {
-                    SourceContentViewModel.PlaylistAddition.Synced -> R.string.local_playlist_synced
                     SourceContentViewModel.PlaylistAddition.Local -> R.string.local_playlist_added
                     SourceContentViewModel.PlaylistAddition.Duplicate -> R.string.local_playlist_duplicate
                 }

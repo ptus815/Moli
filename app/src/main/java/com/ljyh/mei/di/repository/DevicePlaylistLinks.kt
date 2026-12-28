@@ -23,7 +23,7 @@ internal fun devicePlaylistKey(ref: PlaylistRef, instance: ProviderInstanceId, a
 
 data class DeviceTrack(val track: Track, val beforeTrackId: String?, val originalCount: Int)
 
-// Newer cloud additions precede the local track. Use the original size only if the anchor disappeared.
+// Newer cloud additions precede the local track. Use the original size when no anchor exists or it disappeared.
 internal fun mergeDeviceTracks(cloud: List<Track>, local: List<DeviceTrack>, total: Int): List<Track> {
     if (local.isEmpty()) return cloud
     val positions = cloud.withIndex().associate { it.value.ref.trackId to it.index }
@@ -63,11 +63,6 @@ class DevicePlaylistLinks @Inject constructor(db: AppDatabase, @ApplicationConte
             remember(account, revision)
             dao.addLocalLink(PlaylistSongCrossRef(key, song.id, sortOrder = count, beforeTrackId = beforeTrackId)) != -1L
         }
-
-    suspend fun unlink(ref: PlaylistRef, account: SourceAccount, song: Song) {
-        val key = devicePlaylistKey(ref, account.ref.instanceId, account.ref.accountId.value)
-        dao.delete(key, song.id)
-    }
 
     suspend fun observe(ref: PlaylistRef, instance: ProviderInstanceId, revision: String?,
         resolve: suspend () -> SourceAccount?): Flow<List<DeviceTrack>> {
