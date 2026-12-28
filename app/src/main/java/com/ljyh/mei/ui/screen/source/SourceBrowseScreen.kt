@@ -299,6 +299,7 @@ fun SourceFeedScreen(
             topBarBlurProgressProvider = scrollEdgeProvider,
             backgroundColor = if (glassColors.isDark) glassColors.groupedBackground else Color.White,
             actions = {
+                val openMvFeed = com.ljyh.mei.ui.screen.mv.LocalOpenMvFeed.current
                 listOfNotNull(
                     if (providerId == null) sourceOptionsHeaderAction("source-feed-provider", "music.note.list", stringResource(R.string.source_choose), selectedId,
                         choices.map { it.id to it.displayName }, viewModel::selectProvider) else null,
@@ -307,6 +308,22 @@ fun SourceFeedScreen(
                         categories.map { it.id to it.title },
                         { categoryId = it.takeIf(String::isNotEmpty) },
                     ) else null,
+                    if (isNavigationTab && (kind == FeedKind.HOME || kind == FeedKind.DISCOVER)) {
+                        val mvFeedTitle = stringResource(R.string.mv_feed_title)
+                        meiloxHeaderAction(
+                            key = "source-mv-feed",
+                            contentDescription = mvFeedTitle,
+                            onClick = openMvFeed,
+                            overflowSystemName = "play.rectangle.fill",
+                        ) {
+                            SfIcon(
+                                systemName = "play.rectangle.fill",
+                                contentDescription = mvFeedTitle,
+                                size = 18.dp,
+                                tint = glassColors.content,
+                            )
+                        }
+                    } else null,
                     if (isNavigationTab) globalProfileHeaderAction() else null,
                 )
             },

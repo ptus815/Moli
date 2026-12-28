@@ -1384,4 +1384,63 @@
     <string name="widget_add_success">Widget added</string>
     <string name="widget_shortcut_permission_required">Allow MeiloX to create Home screen shortcuts, then return here.</string>
     <string name="widget_add_unavailable">Unable to add this widget. Try the widget picker on your Home screen.</string>
+
+    <!-- DIY Theme Colors -->
+    <string name="appearance_theme_diy">Theme Color DIY</string>
+    <string name="appearance_theme_diy_description">Customize accent, background, card surface, and text colors.</string>
+    <string name="theme_diy_enable">Enable DIY Theme Colors</string>
+    <string name="theme_diy_enable_description">Apply your custom palette across the interface.</string>
+    <string name="theme_diy_preview">Live Preview</string>
+    <string name="theme_diy_presets">Quick Presets</string>
+    <string name="theme_diy_colors">Custom Palette</string>
+    <string name="theme_diy_accent_color">Accent color</string>
+    <string name="theme_diy_background_color">Page background</string>
+    <string name="theme_diy_surface_color">Card &amp; surface</string>
+    <string name="theme_diy_content_color">Primary text</string>
+    <string name="theme_diy_secondary_content_color">Secondary text</string>
+    <string name="theme_diy_player_accent_color">Player highlight</string>
+    <string name="theme_diy_default_value">Default</string>
+    <string name="theme_diy_hex_input">Enter Hex Color</string>
+    <string name="theme_diy_hex_hint">#FF3B30 or #80FF3B30</string>
+    <string name="theme_diy_hex_invalid">Invalid hex color code</string>
+    <string name="theme_diy_reset_item">Reset</string>
+    <string name="theme_diy_reset_all">Reset All Colors</string>
+    <string name="theme_diy_preset_coral">Coral Red</string>
+    <string name="theme_diy_preset_sakura">Sakura Pink</string>
+    <string name="theme_diy_preset_aurora">Aurora Teal</string>
+    <string name="theme_diy_preset_violet">Twilight Violet</string>
+    <string name="theme_diy_preset_amber">Amber Gold</string>
+    <string name="theme_diy_preset_forest">Forest Green</string>
+    <string name="theme_diy_preset_ocean">Midnight Ocean</string>
+    <string name="theme_diy_preset_paper">Warm Paper</string>
+
+    <!-- MV Playback -->
+    <string name="player_mv_button">Watch MV</string>
+    <string name="player_mv_close">Close MV</string>
+    <string name="player_mv_loading">Loading MV…</string>
+    <string name="player_mv_unavailable">No MV available for this song</string>
+    <string name="player_mv_load_failed">Failed to load MV</string>
+    <string name="player_mv_retry">Retry</string>
+    <string name="player_mv_fullscreen">Fullscreen</string>
+    <string name="player_mv_exit_fullscreen">Exit fullscreen</string>
+    <string name="player_mv_quality">Quality</string>
+
+    <!-- Progress Bar Styles -->
+    <string name="appearance_progress_linear_notes">Linear Notes</string>
+    <string name="appearance_progress_neon_glow">Aurora Glow</string>
+    <string name="appearance_progress_spectrum">Rhythm Bars</string>
+    <string name="appearance_progress_starlight">Starlight</string>
+    <string name="appearance_progress_minimal">Minimal Line</string>
+
+    <!-- Streaming MV Feed -->
+    <string name="mv_feed_title">MV Stream</string>
+    <string name="mv_feed_short_label">MV Feed</string>
+    <string name="mv_feed_loading">Discovering MVs…</string>
+    <string name="mv_feed_empty">Couldn\'t load MVs right now</string>
+    <string name="mv_feed_like">Like</string>
+    <string name="mv_feed_sound">Sound</string>
+    <string name="mv_feed_muted">Muted</string>
+    <string name="mv_feed_landscape">Landscape</string>
+    <string name="mv_feed_portrait">Portrait</string>
+    <string name="mv_feed_next">Next</string>
 </resources>

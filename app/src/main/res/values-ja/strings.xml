@@ -1380,4 +1380,63 @@
     <string name="widget_add_success">ウィジェットを追加しました</string>
     <string name="widget_shortcut_permission_required">MeiloX にホーム画面のショートカット作成を許可し、この画面に戻ってください。</string>
     <string name="widget_add_unavailable">追加できません。ホーム画面のウィジェット一覧から追加してください。</string>
+
+    <!-- DIY テーマカラー -->
+    <string name="appearance_theme_diy">テーマカラー DIY</string>
+    <string name="appearance_theme_diy_description">アクセント、背景、カード、文字色を自由にカスタマイズします。</string>
+    <string name="theme_diy_enable">DIY テーマカラーを有効にする</string>
+    <string name="theme_diy_enable_description">カスタムカラーパレットをアプリ全体に適用します。</string>
+    <string name="theme_diy_preview">プレビュー</string>
+    <string name="theme_diy_presets">プリセット</string>
+    <string name="theme_diy_colors">カスタムパレット</string>
+    <string name="theme_diy_accent_color">アクセントカラー</string>
+    <string name="theme_diy_background_color">ページ背景色</string>
+    <string name="theme_diy_surface_color">カード・サーフェス色</string>
+    <string name="theme_diy_content_color">メイン文字色</string>
+    <string name="theme_diy_secondary_content_color">サブ文字色</string>
+    <string name="theme_diy_player_accent_color">プレーヤーアクセント</string>
+    <string name="theme_diy_default_value">デフォルト</string>
+    <string name="theme_diy_hex_input">HEX カラー入力</string>
+    <string name="theme_diy_hex_hint">#FF3B30 または #80FF3B30</string>
+    <string name="theme_diy_hex_invalid">無効なカラーコードです</string>
+    <string name="theme_diy_reset_item">リセット</string>
+    <string name="theme_diy_reset_all">すべての色をリセット</string>
+    <string name="theme_diy_preset_coral">コーラルレッド</string>
+    <string name="theme_diy_preset_sakura">サクラピンク</string>
+    <string name="theme_diy_preset_aurora">オーロラティール</string>
+    <string name="theme_diy_preset_violet">トワイライト</string>
+    <string name="theme_diy_preset_amber">アンバーゴールド</string>
+    <string name="theme_diy_preset_forest">フォレスト</string>
+    <string name="theme_diy_preset_ocean">ミッドナイト</string>
+    <string name="theme_diy_preset_paper">ウォームペーパー</string>
+
+    <!-- MV 再生 -->
+    <string name="player_mv_button">MV を見る</string>
+    <string name="player_mv_close">MV を閉じる</string>
+    <string name="player_mv_loading">MV を読み込み中…</string>
+    <string name="player_mv_unavailable">この曲の MV はありません</string>
+    <string name="player_mv_load_failed">MV の読み込みに失敗しました</string>
+    <string name="player_mv_retry">再試行</string>
+    <string name="player_mv_fullscreen">全画面表示</string>
+    <string name="player_mv_exit_fullscreen">全画面を終了</string>
+    <string name="player_mv_quality">画質</string>
+
+    <!-- プログレスバースタイル -->
+    <string name="appearance_progress_linear_notes">リニア音符</string>
+    <string name="appearance_progress_neon_glow">オーロラグロウ</string>
+    <string name="appearance_progress_spectrum">リズムバー</string>
+    <string name="appearance_progress_starlight">スターライト</string>
+    <string name="appearance_progress_minimal">ミニマルライン</string>
+
+    <!-- MV ストリーム -->
+    <string name="mv_feed_title">MV ストリーム</string>
+    <string name="mv_feed_short_label">MV フィード</string>
+    <string name="mv_feed_loading">おすすめの MV を読み込み中…</string>
+    <string name="mv_feed_empty">MV を読み込めませんでした</string>
+    <string name="mv_feed_like">いいね</string>
+    <string name="mv_feed_sound">音声</string>
+    <string name="mv_feed_muted">ミュート</string>
+    <string name="mv_feed_landscape">横画面</string>
+    <string name="mv_feed_portrait">縦画面</string>
+    <string name="mv_feed_next">次へ</string>
 </resources>

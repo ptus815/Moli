@@ -6,6 +6,7 @@
     const events = Object.freeze({inited: "inited", request: "request", updateAlert: "updateAlert"});
     const platforms = ["wy", "tx", "kw", "kg", "mg"];
     const knownQualities = ["128k", "320k", "flac", "flac24bit"];
+    const qualityAliases = {hires: "flac24bit", flac24bit: "flac24bit", flac: "flac", "320k": "320k", "128k": "128k"};
     const buffer = Object.freeze({
         from(value, encoding) { return Buffer.from(value, encoding); },
         bufToString(bytes, encoding) { return Buffer.from(bytes).toString(encoding); }
@@ -64,9 +65,12 @@
         md5(value) { return cryptoJs.MD5(typeof value === "string" ? value : words(value)).toString(); },
         randomBytes: runtime.randomBytes,
         aesEncrypt(value, mode, key, iv) {
+            const normalizedMode = String(mode || "").toLowerCase();
             const keyBytes = Buffer.from(key);
-            if (keyBytes.length !== 16 || !["aes-128-cbc", "aes-128-ecb"].includes(mode)) throw new Error("Unsupported AES options");
-            const cbc = mode === "aes-128-cbc";
+            const validMode = ["aes-128-cbc", "aes-128-ecb", "aes-256-cbc", "aes-256-ecb"].includes(normalizedMode);
+            const expectedKeyLen = normalizedMode.startsWith("aes-256-") ? 32 : 16;
+            if (!validMode || keyBytes.length !== expectedKeyLen) throw new Error("Unsupported AES options");
+            const cbc = normalizedMode.endsWith("-cbc");
             if (cbc && Buffer.from(iv).length !== 16) throw new Error("Invalid AES IV");
             const ciphertext = cryptoJs.AES.encrypt(words(value), words(keyBytes), {
                 mode: cbc ? cryptoJs.mode.CBC : cryptoJs.mode.ECB,
@@ -78,6 +82,11 @@
         rsaEncrypt
     });
 
+    const zlib = Object.freeze({
+        inflate(buf) { return Promise.resolve(Buffer.from(buf)); },
+        deflate(buf) { return Promise.resolve(Buffer.from(buf)); }
+    });
+
     function pairs(value, encode) {
         return Object.entries(value).flatMap(([key, entry]) =>
             (Array.isArray(entry) ? entry : [entry]).map(item => encode(key, item)));
@@ -86,7 +95,15 @@
     function request(url, options = {}, callback) {
         if (typeof options === "function") { callback = options; options = {}; }
         if (typeof callback !== "function") throw new TypeError("Expected a request callback");
-        const headers = {...options.headers};
+        const blockedHeaders = new Set(["host", "connection", "content-length", "transfer-encoding", "proxy-authorization", "proxy-connection"]);
+        const headers = {};
+        if (options.headers && typeof options.headers === "object") {
+            for (const [name, rawValue] of Object.entries(options.headers)) {
+                if (rawValue == null || blockedHeaders.has(name.toLowerCase())) continue;
+                const value = String(rawValue).replace(/[\r\n]+/g, " ").trim();
+                if (value && /^[\t\x20-\x7e]+$/.test(value)) headers[name] = value;
+            }
+        }
         const setDefaultHeader = (name, value) => {
             if (!Object.keys(headers).some(key => key.toLowerCase() === name.toLowerCase())) headers[name] = value;
         };
@@ -103,6 +120,9 @@
         } else if (options.form) {
             body = pairs(options.form, (key, value) => encodeURIComponent(key) + "=" + encodeURIComponent(value ?? "")).join("&");
             setDefaultHeader("Content-Type", "application/x-www-form-urlencoded");
+        } else if (options.json && typeof options.json === "object") {
+            body = JSON.stringify(options.json);
+            setDefaultHeader("Content-Type", "application/json");
         } else if (ArrayBuffer.isView(body) || body instanceof ArrayBuffer) {
             body = Buffer.from(body).toString("base64");
             bodyEncoding = "base64";
@@ -110,7 +130,7 @@
             body = JSON.stringify(body);
             setDefaultHeader("Content-Type", "application/json");
         }
-        const call = runtime.request({url, method: String(options.method || "GET").toUpperCase(),
+        const call = runtime.request({url: String(url), method: String(options.method || "GET").toUpperCase(),
             headers, body, bodyEncoding, timeout: options.timeout});
         let aborted = false;
         const abort = () => { aborted = true; call.abort(); };
@@ -133,15 +153,24 @@
 
     function capabilities(sources) {
         const properties = {};
+        const rawQualities = {};
         for (const platform of platforms) {
             const source = sources?.[platform];
             if (source?.type != null && source.type !== "music") continue;
             if (!Array.isArray(source?.actions) || !source.actions.includes("musicUrl") || !Array.isArray(source.qualitys)) continue;
-            const qualities = knownQualities.filter(quality => source.qualitys.includes(quality));
-            if (qualities.length) properties[platform] = qualities;
+            const mapping = {};
+            for (const q of source.qualitys) {
+                const canonical = qualityAliases[String(q).toLowerCase()];
+                if (canonical && !mapping[canonical]) mapping[canonical] = q;
+            }
+            const qualities = knownQualities.filter(quality => Boolean(mapping[quality]));
+            if (qualities.length) {
+                properties[platform] = qualities;
+                rawQualities[platform] = mapping;
+            }
         }
         if (!Object.keys(properties).length) throw new Error("Missing LX playback capability");
-        return properties;
+        return {properties, rawQualities};
     }
 
     globalThis.__meiloxFormat = async ({source, operation, params, scriptName}) => {
@@ -167,20 +196,25 @@
                 if (handler) ready(declaredSources);
             },
             request,
-            utils: Object.freeze({buffer, crypto})
+            utils: Object.freeze({buffer, crypto, zlib})
         });
         Object.defineProperty(globalThis, "lx", {value: lx});
         globalThis.window = globalThis;
         // Keeping the script in its own function avoids collisions with host globals and metadata.
         new Function(source).call(globalThis);
-        const qualities = await setup;
+        const {properties: qualities, rawQualities} = await setup;
         if (operation === "inspect") return {...info, platforms: Object.keys(qualities), qualities};
         if (operation !== "playback.resolve") return null;
         const declared = qualities[params.platform];
         const candidates = Array.isArray(params.qualities) ? params.qualities : [params.quality];
         const requestedQuality = candidates.find(quality => Array.isArray(declared) && declared.includes(quality));
         if (!requestedQuality) return null;
-        const uri = await handler.call(lx, {source: params.platform, action: "musicUrl", info: {musicInfo: params.musicInfo, type: requestedQuality}});
+        const scriptQuality = rawQualities[params.platform]?.[requestedQuality] || requestedQuality;
+        const musicInfo = params.musicInfo && typeof params.musicInfo === "object"
+            ? {id: params.musicInfo.songmid ?? params.musicInfo.songId, ...params.musicInfo}
+            : params.musicInfo;
+        const resolved = await handler.call(lx, {source: params.platform, action: "musicUrl", info: {musicInfo, type: scriptQuality}});
+        const uri = typeof resolved === "string" ? resolved : (resolved && typeof resolved.url === "string" ? resolved.url : null);
         return typeof uri === "string" && uri.length <= 8192 ? {uri, requestedQuality} : null;
     };
 })();

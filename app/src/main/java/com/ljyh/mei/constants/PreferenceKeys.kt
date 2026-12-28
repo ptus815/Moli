@@ -252,10 +252,21 @@ enum class LyricTextSize(val text: Int) {
 }
 
 enum class ProgressBarStyle(val label: String) {
-    WAVE("动态波浪"),       // 原来的波浪样式
-    LINEAR("正常样式")   // 新写的直线样式
+    LINEAR("直线音符"),
+    NEON_GLOW("流光溢彩"),
+    SPECTRUM("律动音柱"),
+    STARLIGHT("星轨点阵"),
+    MINIMAL("纯净直线"),
 }
 
 val FlymeStatusBarLyricsEnabledKey = booleanPreferencesKey("lyrics.flymeStatusBarEnabled")
 val PrivateFmModeKey = stringPreferencesKey("privateFm.mode")
 val PrivateFmSceneKey = stringPreferencesKey("privateFm.scene")
+
+// Theme Color DIY Customization
+val DiyThemeEnabledKey = booleanPreferencesKey("theme.diy.enabled")
+val DiyBackgroundColorKey = longPreferencesKey("theme.diy.backgroundColor")
+val DiySurfaceColorKey = longPreferencesKey("theme.diy.surfaceColor")
+val DiyContentColorKey = longPreferencesKey("theme.diy.contentColor")
+val DiySecondaryContentColorKey = longPreferencesKey("theme.diy.secondaryContentColor")
+val DiyPlayerAccentColorKey = longPreferencesKey("theme.diy.playerAccentColor")

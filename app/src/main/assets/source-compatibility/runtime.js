@@ -102,6 +102,11 @@
         static alloc(size, fill = 0) { return new Buffer(size).fill(fill); }
         static allocUnsafe(size) { return new Buffer(size); }
         static isBuffer(value) { return value instanceof Buffer; }
+        static byteLength(value, encoding = "utf8") {
+            if (ArrayBuffer.isView(value)) return value.byteLength;
+            if (value instanceof ArrayBuffer) return value.byteLength;
+            return Buffer.from(String(value), encoding).length;
+        }
 
         static concat(values, size = values.reduce((total, value) => total + value.length, 0)) {
             const output = Buffer.alloc(size);
@@ -128,6 +133,103 @@
         }
     }
 
+    function decodeQueryComponent(value) {
+        try { return decodeURIComponent(String(value).replace(/\+/g, " ")); } catch (_) { return String(value); }
+    }
+
+    class URLSearchParams {
+        constructor(init = "") {
+            this._entries = [];
+            if (!init) return;
+            if (init instanceof URLSearchParams) {
+                for (const [k, v] of init._entries) this._entries.push([k, v]);
+            } else if (typeof init === "string") {
+                const trimmed = init.startsWith("?") ? init.slice(1) : init;
+                if (trimmed) {
+                    for (const part of trimmed.split("&")) {
+                        if (!part) continue;
+                        const eq = part.indexOf("=");
+                        if (eq < 0) this._entries.push([decodeQueryComponent(part), ""]);
+                        else this._entries.push([decodeQueryComponent(part.slice(0, eq)), decodeQueryComponent(part.slice(eq + 1))]);
+                    }
+                }
+            } else if (Array.isArray(init)) {
+                for (const pair of init) if (Array.isArray(pair) && pair.length >= 2) this._entries.push([String(pair[0]), String(pair[1])]);
+            } else if (typeof init === "object") {
+                for (const [k, v] of Object.entries(init)) this._entries.push([String(k), String(v)]);
+            }
+        }
+        append(name, value) { this._entries.push([String(name), String(value)]); }
+        delete(name) { const key = String(name); this._entries = this._entries.filter(([k]) => k !== key); }
+        get(name) { const key = String(name); const found = this._entries.find(([k]) => k === key); return found ? found[1] : null; }
+        getAll(name) { const key = String(name); return this._entries.filter(([k]) => k === key).map(([, v]) => v); }
+        has(name) { const key = String(name); return this._entries.some(([k]) => k === key); }
+        set(name, value) {
+            const key = String(name);
+            const val = String(value);
+            let replaced = false;
+            this._entries = this._entries.filter(([k]) => {
+                if (k !== key) return true;
+                if (!replaced) { replaced = true; return true; }
+                return false;
+            }).map(([k, v]) => (k === key ? [k, val] : [k, v]));
+            if (!replaced) this._entries.push([key, val]);
+        }
+        sort() { this._entries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)); }
+        forEach(cb, thisArg) { for (const [k, v] of this._entries) cb.call(thisArg, v, k, this); }
+        keys() { return this._entries.map(([k]) => k)[Symbol.iterator](); }
+        values() { return this._entries.map(([, v]) => v)[Symbol.iterator](); }
+        entries() { return this._entries.map(([k, v]) => [k, v])[Symbol.iterator](); }
+        [Symbol.iterator]() { return this.entries(); }
+        toString() {
+            return this._entries.map(([k, v]) => encodeURIComponent(k).replace(/%20/g, "+") + "=" + encodeURIComponent(v).replace(/%20/g, "+")).join("&");
+        }
+    }
+
+    class URL {
+        constructor(input, base) {
+            let raw = String(input ?? "").trim();
+            if (base != null && !/^[a-z][a-z0-9+.-]*:/i.test(raw)) {
+                const parsedBase = base instanceof URL ? base : new URL(String(base));
+                if (raw.startsWith("//")) raw = parsedBase.protocol + raw;
+                else if (raw.startsWith("/")) raw = parsedBase.origin + raw;
+                else if (raw.startsWith("?")) raw = parsedBase.origin + parsedBase.pathname + raw;
+                else if (raw.startsWith("#")) raw = parsedBase.origin + parsedBase.pathname + parsedBase.search + raw;
+                else {
+                    const dir = parsedBase.pathname.replace(/[^/]*$/, "");
+                    raw = parsedBase.origin + dir + raw;
+                }
+            }
+            const match = raw.match(/^([a-z][a-z0-9+.-]*:)\/\/(?:([^/?#@]*)@)?(\[[^\]]+\]|[^/?#:]+)(?::(\d*))?([^?#]*)(\?[^#]*)?(#.*)?$/i);
+            if (!match) throw new TypeError("Invalid URL: " + raw);
+            this.protocol = match[1].toLowerCase();
+            const auth = match[2] || "";
+            const colon = auth.indexOf(":");
+            this.username = colon >= 0 ? auth.slice(0, colon) : auth;
+            this.password = colon >= 0 ? auth.slice(colon + 1) : "";
+            this.hostname = match[3].toLowerCase();
+            const rawPort = match[4] || "";
+            this.port = (this.protocol === "http:" && rawPort === "80") || (this.protocol === "https:" && rawPort === "443") ? "" : rawPort;
+            this.pathname = match[5] || "/";
+            this._searchParams = new URLSearchParams(match[6] || "");
+            this.hash = match[7] || "";
+        }
+        get host() { return this.port ? `${this.hostname}:${this.port}` : this.hostname; }
+        get origin() { return `${this.protocol}//${this.host}`; }
+        get searchParams() { return this._searchParams; }
+        get search() {
+            const q = this._searchParams.toString();
+            return q ? "?" + q : "";
+        }
+        set search(value) { this._searchParams = new URLSearchParams(String(value ?? "")); }
+        get href() {
+            const creds = this.username ? (this.password ? `${this.username}:${this.password}@` : `${this.username}@`) : "";
+            return `${this.protocol}//${creds}${this.host}${this.pathname}${this.search}${this.hash}`;
+        }
+        toString() { return this.href; }
+        toJSON() { return this.href; }
+    }
+
     function randomBytes(size) {
         if (!Number.isInteger(size) || size < 0 || !entropy || size > entropy.length - entropyOffset) {
             throw new Error("Secure random byte limit exceeded");
@@ -141,8 +243,8 @@
     function failure(code) { return Object.assign(new Error("Source operation failed"), {code}); }
 
     function request(options) {
-        if (inspect) return {promise: Promise.reject(failure("PERMISSION_DENIED")), abort() {}};
-        if (requestCount >= 16) return {promise: Promise.reject(failure("PLUGIN")), abort() {}};
+        if (inspect) return {promise: Promise.reject(failure("NETWORK")), abort() {}};
+        if (requestCount >= 48) return {promise: Promise.reject(failure("PLUGIN")), abort() {}};
         requestCount++;
         const id = ++nextId;
         const call = {options, sent: false};
@@ -163,7 +265,11 @@
         const now = Date.now();
         for (const [id, timer] of timers) {
             if (timer.at > now) continue;
-            timers.delete(id);
+            if (timer.interval != null) {
+                timer.at = now + timer.interval;
+            } else {
+                timers.delete(id);
+            }
             Promise.resolve().then(() => timer.callback(...timer.args)).catch(fail);
         }
     }
@@ -174,6 +280,8 @@
 
     Object.assign(globalThis, {
         Buffer,
+        URL,
+        URLSearchParams,
         TextEncoder: class { encode(value = "") { return new Uint8Array(utf8Bytes(String(value))); } },
         TextDecoder: class {
             decode(value = new Uint8Array()) {
@@ -189,15 +297,27 @@
             new Uint8Array(value.buffer, value.byteOffset, value.byteLength).set(randomBytes(value.byteLength));
             return value;
         }}),
-        console: Object.freeze({log() {}, info() {}, warn() {}, error() {}, debug() {}, trace() {}, table() {}}),
+        console: Object.freeze({
+            log() {}, info() {}, warn() {}, error() {}, debug() {}, trace() {}, table() {},
+            group() {}, groupCollapsed() {}, groupEnd() {}, time() {}, timeEnd() {}, dir() {}, assert() {}
+        }),
         setTimeout(callback, delay = 0, ...args) {
             if (typeof callback !== "function") throw new TypeError("Expected a timer callback");
-            if (timers.size >= 32) throw failure("PLUGIN");
+            if (timers.size >= 48) throw failure("PLUGIN");
             const id = ++nextId;
-            timers.set(id, {at: Date.now() + Math.min(20_000, Math.max(0, Number(delay) || 0)), callback, args});
+            timers.set(id, {at: Date.now() + Math.min(20_000, Math.max(0, Number(delay) || 0)), interval: null, callback, args});
             return id;
         },
-        clearTimeout: id => { timers.delete(id); }
+        clearTimeout: id => { timers.delete(id); },
+        setInterval(callback, delay = 0, ...args) {
+            if (typeof callback !== "function") throw new TypeError("Expected a timer callback");
+            if (timers.size >= 48) throw failure("PLUGIN");
+            const id = ++nextId;
+            const interval = Math.min(20_000, Math.max(50, Number(delay) || 50));
+            timers.set(id, {at: Date.now() + interval, interval, callback, args});
+            return id;
+        },
+        clearInterval: id => { timers.delete(id); }
     });
 
     Object.defineProperty(globalThis, "__meiloxCompat", {value: Object.freeze({
@@ -234,7 +354,7 @@
             let active = 0;
             for (const call of requests.values()) if (call.sent) active++;
             for (const [id, call] of requests) {
-                if (active >= 4) break;
+                if (active >= 8) break;
                 if (call.sent) continue;
                 network.push({id, options: call.options});
                 call.sent = true;

@@ -428,7 +428,7 @@ class ScriptRuntime @Inject constructor(@ApplicationContext private val context:
         var phase = ScriptRuntimePhase.INITIALIZATION
         var requestSent = false
         return try {
-            withTimeout(if (inspection) 6_000L else 20_000L) {
+            withTimeout(if (inspection) 10_000L else 35_000L) {
                 val bootstrap = withContext(Dispatchers.IO) {
                     when (format) {
                         "lx" -> lxRuntime
@@ -529,7 +529,7 @@ class ScriptRuntime @Inject constructor(@ApplicationContext private val context:
         var requests = 0
         var permissionFailure: SourceException? = null
         try {
-            repeat(96) {
+            repeat(192) {
                 val call = parseScriptResult(evaluate("globalThis.__meiloxCompat.step()"), resultLimit)
                     .takeIf(JsonElement::isJsonObject)?.asJsonObject ?: invalidCompatibilityResult()
                 call.get("result")?.let { result ->
@@ -543,11 +543,11 @@ class ScriptRuntime @Inject constructor(@ApplicationContext private val context:
 
                 val cancelled = call.getAsJsonArray("cancelled") ?: invalidCompatibilityResult()
                 val network = call.getAsJsonArray("network") ?: invalidCompatibilityResult()
-                if (network.size() > 4 || cancelled.size() > 4) invalidCompatibilityResult()
+                if (network.size() > 8 || cancelled.size() > 8) invalidCompatibilityResult()
                 cancelled.forEach { id -> pending.remove(id.asInt)?.cancel() }
                 if (network.size() > 0 && request == null) throw SourceException(SourceErrorCode.PERMISSION_DENIED)
                 network.forEach { task ->
-                    if (++requests > 16 || pending.size >= 4) throw SourceException(SourceErrorCode.PLUGIN)
+                    if (++requests > 48 || pending.size >= 8) throw SourceException(SourceErrorCode.PLUGIN)
                     val item = task.asJsonObject
                     val id = item.get("id").asInt
                     if (id <= 0 || id in pending) invalidCompatibilityResult()

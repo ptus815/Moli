@@ -48,11 +48,12 @@ class ScriptNetworkPolicy(
     private val configuration: () -> Map<String, String> = { emptyMap() },
     private val strictRedirects: Boolean = false,
     private val onMissingDomain: ((String) -> Unit)? = null,
+    private val allowUnrestrictedCompatibilityNetwork: Boolean = false,
 ) {
     init { domains.forEach(::validateGrant) }
 
     // Slow cover downloads must not consume the API slots used by browsing and playback.
-    private val apiConcurrency = Semaphore(API_CONCURRENCY)
+    private val apiConcurrency = Semaphore(if (allowUnrestrictedCompatibilityNetwork) 8 else API_CONCURRENCY)
     private val artworkConcurrency = Semaphore(ARTWORK_CONCURRENCY)
     private val artworkDispatcher = Dispatcher().apply {
         maxRequests = ARTWORK_CONCURRENCY
@@ -68,12 +69,12 @@ class ScriptNetworkPolicy(
 
     val client: OkHttpClient = OkHttpClient.Builder()
         .dispatcher(Dispatcher().apply {
-            maxRequests = API_CONCURRENCY
-            maxRequestsPerHost = API_CONCURRENCY
+            maxRequests = if (allowUnrestrictedCompatibilityNetwork) 8 else API_CONCURRENCY
+            maxRequestsPerHost = if (allowUnrestrictedCompatibilityNetwork) 8 else API_CONCURRENCY
         })
         .connectTimeout(8, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS)
         .writeTimeout(10, TimeUnit.SECONDS).callTimeout(15, TimeUnit.SECONDS)
-        .followRedirects(true).followSslRedirects(!strictRedirects).retryOnConnectionFailure(false)
+        .followRedirects(true).followSslRedirects(!strictRedirects || allowUnrestrictedCompatibilityNetwork).retryOnConnectionFailure(false)
         .proxy(java.net.Proxy.NO_PROXY)
         .apply {
             if (strictRedirects) dns(Dns { host -> resolveHost(host) })
@@ -98,7 +99,8 @@ class ScriptNetworkPolicy(
                     request.headers.names().filterNot { it.lowercase() in REDIRECT_HEADERS }.forEach(redirect::removeHeader)
                     redirect.build()
                 } else request
-                secureCompatibilityRedirect(chain.proceed(outgoing))
+                val response = chain.proceed(outgoing)
+                if (allowUnrestrictedCompatibilityNetwork) response else secureCompatibilityRedirect(response)
             }
         }.build()
 
@@ -185,6 +187,11 @@ class ScriptNetworkPolicy(
         if (value.length > 8192) denied()
         val url = value.toHttpUrlOrNull() ?: denied()
         if (url.username.isNotEmpty() || url.password.isNotEmpty() || url.fragment != null) denied()
+        if (allowUnrestrictedCompatibilityNetwork) {
+            if (url.scheme !in setOf("http", "https")) denied()
+            validatePublicCompatibilityHost(url.host)
+            return url
+        }
         if (requireGrantedHost) {
             if (url.scheme != "https" || url.port != 443) denied()
             validateHost(url.host)
@@ -294,7 +301,8 @@ class ScriptNetworkPolicy(
         ensureCurrent()
         val responseEncoding = responseEncoding(request)
         val rawUrl = request.get("url")?.asString ?: denied()
-        val url = validateTransportUrl(if (strictRedirects) compatibilityUrl(rawUrl) else rawUrl, requireGrantedHost = true)
+        val targetUrl = if (strictRedirects && !allowUnrestrictedCompatibilityNetwork) compatibilityUrl(rawUrl) else rawUrl
+        val url = validateTransportUrl(targetUrl, requireGrantedHost = true)
         val method = request.get("method")?.asString?.uppercase() ?: "GET"
         if (method !in setOf("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD")) denied()
         val headers = request.getAsJsonObject("headers")?.entrySet()?.associate { it.key to it.value.asString }.orEmpty()
@@ -420,7 +428,15 @@ class ScriptNetworkPolicy(
     } catch (_: Exception) { throw SourceException(SourceErrorCode.INVALID_RESPONSE) }
 
     internal fun resolveHost(host: String, resolver: Dns = Dns.SYSTEM): List<InetAddress> {
-        if (strictRedirects) validateHost(host)
+        if (strictRedirects) {
+            if (allowUnrestrictedCompatibilityNetwork) {
+                validatePublicCompatibilityHost(host)
+                val addresses = resolver.lookup(host)
+                if (addresses.any(::isBlockedCompatibilityAddress)) denied()
+                return addresses
+            }
+            validateHost(host)
+        }
         return resolver.lookup(host)
     }
 
@@ -512,6 +528,54 @@ class ScriptNetworkPolicy(
                 domain.endsWith(".local") || domain.endsWith(".localhost") || domain.endsWith(".internal") ||
                 domain.all { it.isDigit() || it == '.' }) denied()
         }
+
+        internal fun validatePublicCompatibilityHost(host: String) {
+            val normalized = host.trim().lowercase().removePrefix("[").removeSuffix("]")
+            if (normalized.isEmpty() || normalized.length > 253 ||
+                normalized == "localhost" || normalized.endsWith(".local") ||
+                normalized.endsWith(".localhost") || normalized.endsWith(".internal") ||
+                normalized.contains('*') || normalized.any { it <= ' ' || it > '~' }
+            ) denied()
+
+            if (normalized.contains(':')) {
+                if (!normalized.all { it in '0'..'9' || it in 'a'..'f' || it == ':' || it == '.' }) denied()
+                val address = runCatching { InetAddress.getByName(normalized) }.getOrNull() ?: denied()
+                if (isBlockedCompatibilityAddress(address)) denied()
+                return
+            }
+
+            if (normalized.all { it.isDigit() || it == '.' }) {
+                val parts = normalized.split('.')
+                if (parts.size != 4) denied()
+                val octets = parts.map { part ->
+                    if (part.isEmpty() || part.length > 3) denied()
+                    part.toIntOrNull()?.takeIf { it in 0..255 } ?: denied()
+                }
+                if (isBlockedIpv4(octets[0], octets[1])) denied()
+                return
+            }
+
+            validateDomain(normalized)
+        }
+
+        internal fun isBlockedCompatibilityAddress(address: InetAddress): Boolean {
+            if (address.isLoopbackAddress || address.isAnyLocalAddress ||
+                address.isLinkLocalAddress || address.isSiteLocalAddress || address.isMulticastAddress
+            ) return true
+            val bytes = address.address
+            if (bytes.size == 4) {
+                return isBlockedIpv4(bytes[0].toInt() and 0xff, bytes[1].toInt() and 0xff)
+            }
+            if (bytes.size == 16 && (bytes[0].toInt() and 0xfe) == 0xfc) return true
+            return false
+        }
+
+        private fun isBlockedIpv4(a: Int, b: Int): Boolean =
+            a == 0 || a == 10 || a == 127 ||
+                (a == 169 && b == 254) ||
+                (a == 172 && b in 16..31) ||
+                (a == 192 && b == 168) ||
+                a >= 224
 
         private fun denied(): Nothing = throw SourceException(SourceErrorCode.PLUGIN, "Source network permission denied")
         private fun invalidResponse(): Nothing = throw SourceException(SourceErrorCode.INVALID_RESPONSE, "Source response exceeded its size limit")

@@ -24,6 +24,8 @@ import com.ljyh.mei.source.api.*
 import com.ljyh.mei.source.core.SourceFeatureClient
 import com.ljyh.mei.source.core.SourceRouter
 import com.ljyh.mei.source.core.SourceTrackFavorites
+import com.ljyh.mei.source.mv.MvRepository
+import com.ljyh.mei.source.mv.MvUiState
 import com.ljyh.mei.ui.model.LyricCandidate
 import com.ljyh.mei.ui.model.LyricData
 import com.ljyh.mei.ui.model.MoreAction
@@ -48,6 +50,7 @@ class PlayerViewModel @Inject constructor(
     private val mediaUriProvider: MediaUriProvider,
     private val sourceRouter: SourceRouter,
     private val sourceFeatures: SourceFeatureClient,
+    private val mvRepository: MvRepository,
 ) : ViewModel() {
     val searchResult = lyricManager.qqSearchResult
     val lyric: StateFlow<LyricData> = lyricManager.lyricData
@@ -587,5 +590,33 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    private val _mvState = MutableStateFlow<MvUiState>(MvUiState.Idle)
+    val mvState: StateFlow<MvUiState> = _mvState.asStateFlow()
+    private var mvTrackKey: String? = null
+    private var mvLoadJob: Job? = null
 
+    fun cancelMvLoad() {
+        mvLoadJob?.cancel()
+        mvLoadJob = null
+    }
+
+    fun loadMv(metadata: MediaMetadata?, forceRefresh: Boolean = false) {
+        if (metadata == null || metadata.isPodcast) {
+            mvLoadJob?.cancel()
+            mvTrackKey = null
+            _mvState.value = MvUiState.Unavailable
+            return
+        }
+        val key = "${metadata.trackRef.providerId}:${metadata.trackRef.trackId}:${metadata.title}"
+        if (!forceRefresh && mvTrackKey == key && _mvState.value is MvUiState.Ready) return
+        mvTrackKey = key
+        mvLoadJob?.cancel()
+        _mvState.value = MvUiState.Loading
+        mvLoadJob = viewModelScope.launch {
+            val resolved = mvRepository.resolveMv(metadata, forceRefresh = forceRefresh)
+            if (mvTrackKey == key) {
+                _mvState.value = resolved
+            }
+        }
+    }
 }

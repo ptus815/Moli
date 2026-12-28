@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
 import com.ljyh.mei.ui.component.CopyNamePopoverHost
 import com.ljyh.mei.ui.component.player.component.applemusic.AppleMusicLandscapePlayer
@@ -357,6 +358,23 @@ fun BottomSheetPlayer(
             overlayHandler = overlayHandler,
             stateContainer = stateContainer,
             sheetState = state,
+        )
+    }
+
+    if (stateContainer.mvVisible) {
+        val mvState by stateContainer.playerViewModel.mvState.collectAsStateWithLifecycle()
+        val openMvFeed = com.ljyh.mei.ui.screen.mv.LocalOpenMvFeed.current
+        com.ljyh.mei.ui.component.player.component.MvFullscreenPlayerOverlay(
+            mvState = mvState,
+            onRetry = {
+                stateContainer.playerViewModel.loadMv(stateContainer.mediaMetadata.value, forceRefresh = true)
+            },
+            onDismiss = { stateContainer.closeMv(resumeAudio = true) },
+            onOpenMvFeed = {
+                stateContainer.closeMv(resumeAudio = false)
+                openMvFeed()
+            },
+            modifier = Modifier.fillMaxSize(),
         )
     }
 }

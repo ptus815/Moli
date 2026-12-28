@@ -118,6 +118,33 @@ class PlayerStateContainer(
     var qualityMenuVisible by mutableStateOf(false)
         internal set
 
+    var mvVisible by mutableStateOf(false)
+        internal set
+
+    private var wasMusicPlayingBeforeMv = false
+
+    internal fun openMv() {
+        val track = mediaMetadata.value ?: return
+        if (track.isPodcast) return
+        if (!mvVisible) {
+            wasMusicPlayingBeforeMv = playerConnection.player.playWhenReady
+            playerConnection.player.pause()
+            mvVisible = true
+        }
+        playerViewModel.loadMv(track, forceRefresh = false)
+    }
+
+    internal fun closeMv(resumeAudio: Boolean) {
+        if (mvVisible) {
+            mvVisible = false
+            playerViewModel.cancelMvLoad()
+            if (resumeAudio && wasMusicPlayingBeforeMv) {
+                playerConnection.player.play()
+            }
+            wasMusicPlayingBeforeMv = false
+        }
+    }
+
     internal fun refreshProgress() {
         val player = playerConnection.player
         val currentItem = player.currentMediaItem

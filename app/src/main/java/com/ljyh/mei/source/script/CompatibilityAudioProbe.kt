@@ -12,6 +12,7 @@ import androidx.media3.extractor.PositionHolder
 import androidx.media3.extractor.SeekMap
 import androidx.media3.extractor.TrackOutput
 import androidx.media3.extractor.mp3.Mp3Extractor
+import com.ljyh.mei.source.api.AudioResource
 import com.ljyh.mei.source.api.SourceException
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -32,6 +33,63 @@ internal data class CompatibilityAudioInfo(val durationMs: Long, val format: For
 
     fun matches(expectedMs: Long): Boolean =
         expectedMs > 0 && abs(durationMs - expectedMs) <= minOf(3_000, maxOf(150, expectedMs / 50))
+
+    fun matchesRelaxed(expectedMs: Long): Boolean =
+        expectedMs > 0 && abs(durationMs - expectedMs) <= maxOf(8_000L, expectedMs / 12)
+}
+
+/**
+ * Fallback verification for LX audio CDNs that do not support Range/extractor probing
+ * (e.g., chunked HTTP streams). Confirms HTTP 200/206 and non-HTML audio content.
+ */
+internal suspend fun verifyCompatibilityAudioStream(
+    url: String,
+    policy: ScriptNetworkPolicy,
+    requestedQuality: String,
+    ensureCurrent: () -> Unit,
+): AudioResource? = runInterruptible(Dispatchers.IO) {
+    ensureCurrent()
+    val client = policy.audioClient.newBuilder()
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .callTimeout(6, TimeUnit.SECONDS)
+        .build()
+    val request = Request.Builder()
+        .url(url)
+        .deferDomainNotice()
+        .header("User-Agent", LX_AUDIO_USER_AGENT)
+        .header("Range", "bytes=0-1023")
+        .build()
+    runCatching {
+        client.newCall(request).execute().use { response ->
+            ensureCurrent()
+            if (response.code !in setOf(200, 206)) return@use null
+            val contentType = response.header("Content-Type").orEmpty().lowercase()
+            if (contentType.startsWith("text/") || contentType.contains("json") || contentType.contains("html")) {
+                return@use null
+            }
+            val totalLength = response.header("Content-Range")
+                ?.substringAfterLast('/')
+                ?.toLongOrNull()
+                ?: response.body.contentLength().takeIf { it > 0L }
+            if (totalLength != null && totalLength < 32_768L) return@use null
+            val mappedQuality = when (requestedQuality) {
+                "flac24bit", "hires" -> "hires"
+                "flac" -> "lossless"
+                "320k" -> "exhigh"
+                else -> "standard"
+            }
+            val mime = contentType.substringBefore(';').takeIf { it.startsWith("audio/") }
+            AudioResource(
+                uri = url,
+                quality = mappedQuality,
+                headers = mapOf("User-Agent" to LX_AUDIO_USER_AGENT),
+                contentLength = totalLength,
+                mimeType = mime,
+                cachePolicy = com.ljyh.mei.source.api.CachePolicy.NO_STORE,
+            )
+        }
+    }.getOrNull()
 }
 
 /** Validates the actual recording length and audio format with limited range requests. */

@@ -63,6 +63,7 @@ import com.kyant.shapes.Capsule
 import com.ljyh.mei.R
 import com.ljyh.mei.constants.LoopPlaybackKey
 import com.ljyh.mei.ui.component.player.component.LyricScreen
+import com.ljyh.mei.ui.component.player.component.MvPlayButton
 import com.ljyh.mei.ui.component.player.component.PlayerControls
 import com.ljyh.mei.ui.component.player.component.PlayerPageActionButton
 import com.ljyh.mei.ui.component.player.component.PlayerProgressSection
@@ -190,7 +191,16 @@ fun AppleMusicTabletLayout(
                         .onSizeChanged { footerHeightPx = it.height },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Spacer(Modifier.height(36.dp))
+                    if (mediaMetadata != null && mediaMetadata?.isPodcast != true) {
+                        Spacer(Modifier.height(6.dp))
+                        MvPlayButton(
+                            enabled = sheetExpanded,
+                            onClick = stateContainer::openMv,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    } else {
+                        Spacer(Modifier.height(36.dp))
+                    }
                     mediaMetadata?.let {
                         val albumTitleStyle = MaterialTheme.typography.titleMedium.copy(
                             fontSize = 18.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold,

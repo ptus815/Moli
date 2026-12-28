@@ -333,6 +333,7 @@ import com.ljyh.mei.ui.navigation.MeiNavigator
 import com.ljyh.mei.ui.navigation.MeiRoute
 import com.ljyh.mei.ui.theme.MusicTheme
 import com.ljyh.mei.ui.theme.LocalAccentSeedColor
+import com.ljyh.mei.ui.theme.ThemeDiyConfig
 import com.ljyh.mei.utils.log.CrashHandler
 import com.ljyh.mei.utils.cache.preloadImage
 import com.ljyh.mei.playback.nextPlaybackMediaItemIndex
@@ -746,10 +747,43 @@ class MainActivity : ComponentActivity() {
                 AppAppearance.Dark -> true
             }
             val defaultAccent = if (effectiveDark) Color(0xFFFF4245) else Color(DefaultAccentColorArgb.toInt())
-            val accentSeedColor = when (themeColorMode) {
-                ThemeColorMode.Default -> null
-                ThemeColorMode.Artwork -> targetThemeColor
-                ThemeColorMode.Custom -> navigationPreferences?.get(AccentColorKey)?.let { Color(it.toInt()) }
+            val diyEnabled = navigationPreferences?.get(com.ljyh.mei.constants.DiyThemeEnabledKey) == true
+            val themeDiyConfig = if (!diyEnabled) {
+                ThemeDiyConfig.Disabled
+            } else {
+                val diyAccentRaw = navigationPreferences?.get(AccentColorKey)
+                val diyBgRaw = navigationPreferences?.get(com.ljyh.mei.constants.DiyBackgroundColorKey)
+                val diySurfaceRaw = navigationPreferences?.get(com.ljyh.mei.constants.DiySurfaceColorKey)
+                val diyContentRaw = navigationPreferences?.get(com.ljyh.mei.constants.DiyContentColorKey)
+                val diySecondaryRaw = navigationPreferences?.get(com.ljyh.mei.constants.DiySecondaryContentColorKey)
+                val diyPlayerAccentRaw = navigationPreferences?.get(com.ljyh.mei.constants.DiyPlayerAccentColorKey)
+                remember(
+                    diyAccentRaw, diyBgRaw, diySurfaceRaw, diyContentRaw, diySecondaryRaw, diyPlayerAccentRaw,
+                ) {
+                    ThemeDiyConfig(
+                        enabled = true,
+                        accentColor = diyAccentRaw?.let { Color(it.toInt()) },
+                        backgroundColor = diyBgRaw?.let { Color(it.toInt()) },
+                        surfaceColor = diySurfaceRaw?.let { Color(it.toInt()) },
+                        contentColor = diyContentRaw?.let { Color(it.toInt()) },
+                        secondaryContentColor = diySecondaryRaw?.let { Color(it.toInt()) },
+                        playerAccentColor = diyPlayerAccentRaw?.let { Color(it.toInt()) },
+                    )
+                }
+            }
+            val accentSeedColor = when {
+                themeColorMode == ThemeColorMode.Artwork -> targetThemeColor
+                themeDiyConfig.enabled && themeDiyConfig.accentColor != null -> themeDiyConfig.accentColor
+                themeColorMode == ThemeColorMode.Default -> null
+                else -> navigationPreferences?.get(AccentColorKey)?.let { Color(it.toInt()) }
+            }
+            val effectiveDiyConfig = if (!themeDiyConfig.enabled) {
+                ThemeDiyConfig.Disabled
+            } else {
+                remember(themeDiyConfig, themeColorMode) {
+                    if (themeColorMode == ThemeColorMode.Artwork) themeDiyConfig.copy(accentColor = null)
+                    else themeDiyConfig
+                }
             }
             val effectiveAccent = accentSeedColor ?: defaultAccent
             val glassAppearance = remember(liquidGlassEnabled, reduceTransparency) {
@@ -767,11 +801,15 @@ class MainActivity : ComponentActivity() {
                 seedColor = effectiveAccent,
                 isDark = effectiveDark,
                 dynamicAccent = dynamicTheme && targetThemeColor != null,
+                diyConfig = effectiveDiyConfig,
             ) {
-                val glassColors = defaultGlassColors(
+                val baseGlassColors = defaultGlassColors(
                     isDark = effectiveDark,
                     accent = MaterialTheme.colorScheme.primary,
                 )
+                val glassColors = remember(baseGlassColors, effectiveDiyConfig) {
+                    effectiveDiyConfig.applyToGlassColors(baseGlassColors)
+                }
                 // The regular page backdrop is a static color, so avoid recording a full-screen
                 // layer just to replay the same pixels for every glass consumer.
                 val glassBackdrop = rememberCanvasBackdrop(glassColors.groupedBackground)
@@ -782,6 +820,8 @@ class MainActivity : ComponentActivity() {
                 // before combining it so its sample coordinates use the popup's real screen
                 // position rather than the popup-local overshoot origin.
                 val bottomControlsBackdrop = rememberSharedGlassBackdrop(glassBackdrop, pageContentBackdrop)
+                var showMvFeed by rememberSaveable { mutableStateOf(false) }
+                val openMvFeed = remember { { showMvFeed = true } }
                 CompositionLocalProvider(
                     com.ljyh.mei.ui.local.LocalAppPreferences provides navigationPreferences,
                     LocalGlassBackdrop provides glassBackdrop,
@@ -791,6 +831,7 @@ class MainActivity : ComponentActivity() {
                     LocalBlurBackdrop provides bottomControlsBackdrop,
                     LocalPopUpButtonPageBackdrop provides pageContentBackdrop,
                     LocalAccentSeedColor provides accentSeedColor,
+                    com.ljyh.mei.ui.screen.mv.LocalOpenMvFeed provides openMvFeed,
                     LocalPageAppearance provides registerPageAppearance,
                     LocalColorfulPageBackgrounds provides colorfulPageBackgrounds,
                     LocalGlasmioHorizontalSafeAreaEnabled provides horizontalSafeAreaEnabled,
@@ -1510,7 +1551,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             CompositionLocalProvider(LocalPlayerLyricsRequest provides playerLyricsRequest) {
-                                if (selectionToolbar.content.value == null) {
+                                if (selectionToolbar.content.value == null && !showMvFeed) {
                                     playerSavedState.SaveableStateProvider("player") {
                                         AnimatedMiniPlayerLayer(
                                             motion = miniPlayerChromeMotion,
@@ -1541,6 +1582,12 @@ class MainActivity : ComponentActivity() {
                                         )
                                     }
                                 }
+                            }
+                            if (showMvFeed) {
+                                com.ljyh.mei.ui.screen.mv.MvFeedOverlay(
+                                    onClose = { showMvFeed = false },
+                                    modifier = Modifier.fillMaxSize().zIndex(30f),
+                                )
                             }
                         },
                     ) {

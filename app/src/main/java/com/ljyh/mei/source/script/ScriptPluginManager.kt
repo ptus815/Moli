@@ -387,16 +387,22 @@ class ScriptPluginManager @Inject constructor(
     }
 
     private suspend fun downloadSourceLink(value: String, file: File) {
-        var url = ScriptNetworkPolicy.compatibilityUrl(value).toHttpUrlOrNull()?.takeIf { value.length <= 8192 && it.isHttps }
-            ?: throw SourceException(SourceErrorCode.INVALID_RESPONSE, "Use an HTTPS source link")
+        var url = value.trim().toHttpUrlOrNull()?.takeIf { value.length <= 8192 && it.scheme in setOf("http", "https") }
+            ?: throw SourceException(SourceErrorCode.INVALID_RESPONSE, "Use an HTTP or HTTPS source link")
         repeat(5) { index ->
-            val policy = ScriptNetworkPolicy(listOf(url.host))
+            val policy = ScriptNetworkPolicy(
+                domains = if (runCatching { ScriptNetworkPolicy.validateDomain(url.host) }.isSuccess) listOf(url.host) else emptyList(),
+                allowUnrestrictedCompatibilityNetwork = true,
+            )
             policy.validateUrl(url.toString())
             val client = policy.client.newBuilder().followRedirects(false).followSslRedirects(false).build()
-            val next = policy.exchange(client.newCall(Request.Builder().url(url).build()), {}) { response, guard ->
+            val next = policy.exchange(
+                client.newCall(Request.Builder().url(url).header("User-Agent", LX_AUDIO_USER_AGENT).build()),
+                {},
+            ) { response, guard ->
                 if (response.isRedirect) {
                     if (index == 4) throw SourceException(SourceErrorCode.NETWORK)
-                    return@exchange response.header("Location")?.let(url::resolve)?.takeIf { it.isHttps }
+                    return@exchange response.header("Location")?.let(url::resolve)?.takeIf { it.scheme in setOf("http", "https") }
                         ?: throw SourceException(SourceErrorCode.NETWORK)
                 }
                 if (!response.isSuccessful) throw SourceException(SourceErrorCode.NETWORK)
@@ -789,7 +795,7 @@ class ScriptPluginManager @Inject constructor(
         private val installationMutex = Mutex()
         private val LX_MARKERS = Regex("""\b(?:globalThis|window)\s*\.\s*lx\b|\blx\s*\.\s*(?:on|send|EVENT_NAMES)\b""")
         private val HTTP_LITERAL = Regex("""(?i)https?://([a-z0-9][a-z0-9.-]{2,252})(?=[:/\s`"'?&#]|$)""")
-        private const val MAX_COMPATIBILITY_BYTES = 1024 * 1024
+        private const val MAX_COMPATIBILITY_BYTES = 4 * 1024 * 1024
 
         internal fun inferredCompatibilityDomains(script: String): List<String> = HTTP_LITERAL.findAll(script)
             .map { it.groupValues[1].lowercase(java.util.Locale.ROOT) }.distinct()

@@ -185,6 +185,9 @@ fun AppearanceSettings() {
                         if (value == ThemeColorMode.Custom) showColorPicker = true
                     },
                 )
+                SettingsEntry(stringResource(R.string.appearance_theme_diy), "paintbrush.fill") {
+                    Screen.ThemeDiySettings.navigate(navController)
+                }
                 AppearanceToggle(
                     R.string.appearance_colorful_detail_backgrounds,
                     R.string.appearance_colorful_detail_backgrounds_description,
@@ -279,8 +282,19 @@ fun AppearanceSettings() {
                 )
                 AppearanceToggle(R.string.appearance_original_cover, R.string.appearance_original_cover_description, "photo", originalCover, setOriginalCover)
                 SettingsChoice(
-                    R.string.appearance_progress_style, "waveform.path", progressStyle, ProgressBarStyle.entries,
-                    { if (it == ProgressBarStyle.WAVE) stringResource(R.string.appearance_progress_wave) else stringResource(R.string.appearance_progress_linear) }, setProgressStyle,
+                    R.string.appearance_progress_style, "music.note", progressStyle, ProgressBarStyle.entries,
+                    { style ->
+                        stringResource(
+                            when (style) {
+                                ProgressBarStyle.LINEAR -> R.string.appearance_progress_linear_notes
+                                ProgressBarStyle.NEON_GLOW -> R.string.appearance_progress_neon_glow
+                                ProgressBarStyle.SPECTRUM -> R.string.appearance_progress_spectrum
+                                ProgressBarStyle.STARLIGHT -> R.string.appearance_progress_starlight
+                                ProgressBarStyle.MINIMAL -> R.string.appearance_progress_minimal
+                            },
+                        )
+                    },
+                    setProgressStyle,
                 )
             }
         }

@@ -118,6 +118,7 @@ internal class ScriptMusicProvider(
                 onDomainRequest()
             }
         },
+        allowUnrestrictedCompatibilityNetwork = manifest.compatibility == "lx",
     )
     private val cloudLyrics by lazy { NeteaseCloudLyricClient(network) }
 
@@ -890,17 +891,28 @@ internal class ScriptMusicProvider(
                             addProperty("quality", quality)
                             add("musicInfo", candidate)
                         })
-                        val uri = result.takeIf { it.isJsonObject }?.asJsonObject?.get("uri")?.asString ?: continue
-                        val url = ScriptNetworkPolicy.compatibilityUrl(uri)
+                        val uri = result.takeIf { it.isJsonObject }?.asJsonObject?.get("uri")?.asString?.trim() ?: continue
+                        val url = uri.takeIf { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
+                            ?: continue
                         if (!attemptedUrls.add(url)) continue
                         network.validateCandidateUrl(url)
-                        val info = probeCompatibilityAudio(url, network, ::ensureCurrent) ?: continue
-                        if (!info.matches(track.durationMs)) continue
-                        val resource = AudioResource(url, info.quality, headers = mapOf("User-Agent" to LX_AUDIO_USER_AGENT),
-                            contentLength = info.length, contentId = info.contentId, mimeType = info.format.sampleMimeType,
-                            cachePolicy = CachePolicy.NO_STORE)
+                        val info = probeCompatibilityAudio(url, network, ::ensureCurrent)
+                        val resource = if (info != null) {
+                            if (!info.matchesRelaxed(track.durationMs)) continue
+                            AudioResource(
+                                uri = url,
+                                quality = info.quality,
+                                headers = mapOf("User-Agent" to LX_AUDIO_USER_AGENT),
+                                contentLength = info.length,
+                                contentId = info.contentId,
+                                mimeType = info.format.sampleMimeType,
+                                cachePolicy = CachePolicy.NO_STORE,
+                            )
+                        } else {
+                            verifyCompatibilityAudioStream(url, network, quality, ::ensureCurrent) ?: continue
+                        }
                         if (acceptsResource(resource)) {
-                            return@validated registerAudio(resource, info.contentId)
+                            return@validated registerAudio(resource, info?.contentId)
                         }
                     } catch (error: SourceRuntimeUnavailableException) {
                         throw error

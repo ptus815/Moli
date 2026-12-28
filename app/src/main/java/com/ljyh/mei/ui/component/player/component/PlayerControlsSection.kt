@@ -111,6 +111,14 @@ private val ProgressAdditiveOutsets: Density.(Size) -> LayerOutsets = { size ->
     )
 }
 
+private val LinearNotesAdditiveOutsets: Density.(Size) -> LayerOutsets = { size ->
+    val horizontalOutset = (size.width * 0.05f).toDp()
+    LayerOutsets(
+        left = horizontalOutset, right = horizontalOutset,
+        top = 20.dp, bottom = 8.dp,
+    )
+}
+
 @OptIn(UnstableApi::class)
 @Composable
 internal fun PlayerProgressSection(
@@ -131,20 +139,22 @@ internal fun PlayerProgressSection(
     ).value
     val currentPosition = position()
     val currentDuration = duration()
-    val progressPadding = horizontalPadding ?: if (progressBarStyle == ProgressBarStyle.LINEAR) {
-        AppleMusicDimensions.progressInset
-    } else PlayerHorizontalPadding + 8.dp
+    val progressPadding = horizontalPadding ?: AppleMusicDimensions.progressInset
+    val outsets = if (progressBarStyle == ProgressBarStyle.LINEAR) LinearNotesAdditiveOutsets else ProgressAdditiveOutsets
     val modifier = Modifier
         .fillMaxWidth()
-        .playerAdditiveLayer(layerOutsets = ProgressAdditiveOutsets)
+        .playerAdditiveLayer(layerOutsets = outsets)
         .padding(horizontal = progressPadding)
     val seek: (Long) -> Unit = { playerConnection.player.seekTo(it) }
-    if (progressBarStyle == ProgressBarStyle.LINEAR) {
-        AppleMusicProgressSlider(currentPosition, currentDuration, seek, modifier, onProgressTrackTopChanged,
-            onQualityMenuVisibilityChanged, viewportBounds = viewportBounds)
-    } else {
-        PlayerProgressSlider(currentPosition, currentDuration, isPlaying, seek, modifier,
-            onQualityMenuVisibilityChanged, edgeToEdgeTrack = horizontalPadding != null,
-            onTrackTopChanged = onProgressTrackTopChanged, viewportBounds = viewportBounds)
-    }
+    AppleMusicProgressSlider(
+        position = currentPosition,
+        duration = currentDuration,
+        onPositionChange = seek,
+        modifier = modifier,
+        onTrackTopChanged = onProgressTrackTopChanged,
+        onQualityMenuVisibilityChanged = onQualityMenuVisibilityChanged,
+        viewportBounds = viewportBounds,
+        isPlaying = isPlaying,
+        progressBarStyle = progressBarStyle,
+    )
 }
