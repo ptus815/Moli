@@ -762,6 +762,16 @@
   <string name="load_failed_message">読み込めませんでした: %1$s</string>
   <string name="no_search_results">見つかりません</string>
   <string name="library_sign_in">サインインして音楽ライブラリを同期</string>
+  <string name="library_import_playlist_title">プレイリストをインポート</string>
+  <string name="library_import_playlist_subtitle">プレイリストのリンク · 最大 5,000 曲</string>
+  <string name="library_import_playlist_placeholder">音楽プラットフォームのプレイリストリンクを貼り付け</string>
+  <string name="library_import_playlist_platforms_hint">QQ Music、NetEase、Kuwo、Kugou、Migu、Qishui、Bodian、JOOX、Bilibili（公開お気に入り）、Apple Music の公開プレイリストに対応。端末内にローカル保存されます。</string>
+  <string name="library_import_playlist_confirm">インポート</string>
+  <string name="library_import_playlist_importing">インポート中…</string>
+  <string name="library_import_playlist_parsing_hint">プレイリストを解析してインポートしています…</string>
+  <string name="library_imported_playlists_section">インポート済みプレイリスト</string>
+  <string name="library_delete_imported_playlist_title">インポート済みプレイリストを削除</string>
+  <string name="library_delete_imported_playlist_message">ローカルプレイリスト「%1$s」を削除しますか？</string>
   <string name="library_created_playlists">作成済み</string>
   <string name="library_collected_playlists">プレイリスト</string>
   <string name="library_collected_albums">アルバム</string>

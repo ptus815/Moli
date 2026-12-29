@@ -88,6 +88,8 @@ import com.ljyh.mei.ui.local.LocalNavController
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.ui.local.LocalPlayerConnection
 import com.ljyh.mei.ui.screen.Screen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import com.ljyh.mei.ui.screen.playlist.component.PlaylistTrackList
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -109,8 +111,21 @@ fun LocalSongListScreen(
         return
     }
     val db = AppDatabase.getDatabase(context)
+    val isImportedPlaylist = filterType == "imported_playlist"
+    val importedPlaylist by androidx.compose.runtime.produceState<com.ljyh.mei.data.model.room.Playlist?>(
+        initialValue = null,
+        key1 = isImportedPlaylist,
+        key2 = filterValue,
+    ) {
+        value = if (isImportedPlaylist) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            db.playlistDao().getPlaylist(filterValue)
+        } else null
+    }
+    val resolvedTitle = importedPlaylist?.title?.takeIf { it.isNotBlank() }
+        ?: title.ifBlank { androidx.compose.ui.res.stringResource(R.string.library_imported_playlists_section) }
 
     val songs by when (filterType) {
+        "imported_playlist" -> db.playlistSongCrossRefDao().getSongsByPlaylist(filterValue)
         "artist" -> db.songDao().getLocalSongsByArtistContains(filterValue)
         "album" -> db.songDao().getLocalSongsByAlbum(filterValue)
         "folder" -> db.songDao().getSongsByFolder(filterValue)
@@ -126,8 +141,11 @@ fun LocalSongListScreen(
     val trackMenuAnchor = rememberTrackMenuAnchorState()
     var shareTrack by remember { mutableStateOf<MediaMetadata?>(null) }
     var actionTrack by remember { mutableStateOf<MediaMetadata?>(null) }
-    val coverUrl = remember(songs) {
-        songs.firstOrNull { it.cover.isNotEmpty() }?.cover
+    var confirmDeleteImported by remember { mutableStateOf(false) }
+    val importedScope = androidx.compose.runtime.rememberCoroutineScope()
+    val coverUrl = remember(importedPlaylist, songs) {
+        importedPlaylist?.cover?.takeIf { it.isNotEmpty() }
+            ?: songs.firstOrNull { it.cover.isNotEmpty() }?.cover
     }
 
     val lazyListState = rememberLazyListState()
@@ -144,7 +162,7 @@ fun LocalSongListScreen(
         val items = tracks.map { it.mediaId to it.toMediaItem() }
         return ListQueue(
             id = "local_$filterType+$filterValue",
-            title = title,
+            title = resolvedTitle,
             items = items,
             startIndex = index
         )
@@ -159,11 +177,22 @@ fun LocalSongListScreen(
             }
         }
         MeiloXPinnedPage(
-            title = title,
+            title = resolvedTitle,
             scrollBarState = lazyListState,
             collapseProgress = topBarCollapseProgress,
             topBarBlurProgress = topBarBlurProgress,
             onNavigateBack = navController::navigateUp,
+            actions = {
+                if (isImportedPlaylist) {
+                    listOf(
+                        com.ljyh.mei.ui.navigation.meiloxHeaderAction(
+                            key = "delete-imported-playlist",
+                            contentDescription = androidx.compose.ui.res.stringResource(R.string.delete),
+                            onClick = { confirmDeleteImported = true },
+                        ) { SfIcon("trash", null) },
+                    )
+                } else emptyList()
+            },
             bottomPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding(),
             background = { coverUrl?.let { PlaylistBackground(coverUrl = it) } },
         ) { padding ->
@@ -172,8 +201,9 @@ fun LocalSongListScreen(
                     Box(Modifier.weight(0.4f).align(Alignment.CenterVertically).padding(top = padding.calculateTopPadding())) {
                         LocalSongListHeader(
                             songs = songs,
-                            title = title,
+                            title = resolvedTitle,
                             filterType = filterType,
+                            headerCover = importedPlaylist?.cover,
                             onPlayAll = { playerConnection.playQueue(buildQueue(), randomStart = true) },
                         )
                     }
@@ -185,9 +215,11 @@ fun LocalSongListScreen(
                         contentPadding = padding,
                         isTablet = true,
                         onTrackClick = { track, index ->
-                            val isLost = songs.find { it.toMediaMetadata().trackRef == track.trackRef }?.let {
-                                !localAudioPathExists(it.path)
-                            } ?: false
+                            val isLost = if (isImportedPlaylist) false else {
+                                songs.find { it.toMediaMetadata().trackRef == track.trackRef }?.let {
+                                    !localAudioPathExists(it.path)
+                                } ?: false
+                            }
                             if (!isLost) {
                                 playerConnection.onTrackClicked(
                                     trackId = track.mediaId,
@@ -207,15 +239,18 @@ fun LocalSongListScreen(
                     headerContent = {
                         LocalSongListHeader(
                             songs = songs,
-                            title = title,
+                            title = resolvedTitle,
                             filterType = filterType,
+                            headerCover = importedPlaylist?.cover,
                             onPlayAll = { playerConnection.playQueue(buildQueue(), randomStart = true) },
                         )
                     },
                     onTrackClick = { track, index ->
-                        val isLost = songs.find { it.toMediaMetadata().trackRef == track.trackRef }?.let {
-                            !localAudioPathExists(it.path)
-                        } ?: false
+                        val isLost = if (isImportedPlaylist) false else {
+                            songs.find { it.toMediaMetadata().trackRef == track.trackRef }?.let {
+                                !localAudioPathExists(it.path)
+                            } ?: false
+                        }
                         if (!isLost) {
                             playerConnection.onTrackClicked(
                                 trackId = track.mediaId,
@@ -233,6 +268,34 @@ fun LocalSongListScreen(
                     ),
                 )
             }
+        }
+
+        if (isImportedPlaylist) {
+            io.github.neoruaa.glasmio.ui.GlasmioAlertDialog(
+                visible = confirmDeleteImported,
+                onDismissRequest = { confirmDeleteImported = false },
+                title = androidx.compose.ui.res.stringResource(R.string.library_delete_imported_playlist_title),
+                message = androidx.compose.ui.res.stringResource(R.string.library_delete_imported_playlist_message, resolvedTitle),
+                buttons = listOf(
+                    io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec(
+                        label = androidx.compose.ui.res.stringResource(R.string.cancel),
+                        role = io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole.Cancel,
+                        onClick = { confirmDeleteImported = false },
+                    ),
+                    io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec(
+                        label = androidx.compose.ui.res.stringResource(R.string.delete),
+                        role = io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole.Destructive,
+                        onClick = {
+                            confirmDeleteImported = false
+                            importedScope.launch(Dispatchers.IO) {
+                                db.playlistSongCrossRefDao().deleteByPlaylist(filterValue)
+                                db.playlistDao().deletePlaylistById(filterValue)
+                            }
+                            navController.navigateUp()
+                        },
+                    ),
+                ),
+            )
         }
 
         shareTrack?.let { track ->
@@ -269,9 +332,12 @@ private fun LocalSongListHeader(
     songs: List<Song>,
     title: String,
     filterType: String,
+    headerCover: String? = null,
     onPlayAll: () -> Unit
 ) {
-    val cover = remember(songs) { songs.firstOrNull { it.cover.isNotEmpty() }?.cover }
+    val cover = remember(headerCover, songs) {
+        headerCover?.takeIf { it.isNotEmpty() } ?: songs.firstOrNull { it.cover.isNotEmpty() }?.cover
+    }
     val coverList = remember(songs) {
         songs.filter { it.cover.isNotEmpty() }.map { it.cover }.take(9)
     }

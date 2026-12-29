@@ -767,6 +767,16 @@
     <string name="load_failed_message">Could not load: %1$s</string>
     <string name="no_search_results">No search results</string>
     <string name="library_sign_in">Sign in to sync your music library</string>
+    <string name="library_import_playlist_title">Import Playlist</string>
+    <string name="library_import_playlist_subtitle">Platform playlist link · Up to 5,000 songs</string>
+    <string name="library_import_playlist_placeholder">Paste music platform playlist link</string>
+    <string name="library_import_playlist_platforms_hint">Supports public playlist links from QQ Music, NetEase, Kuwo, Kugou, Migu, Qishui, Bodian, JOOX, Bilibili (public favorites), and Apple Music. Saved locally on this device.</string>
+    <string name="library_import_playlist_confirm">Import</string>
+    <string name="library_import_playlist_importing">Importing…</string>
+    <string name="library_import_playlist_parsing_hint">Parsing and importing playlist. Large playlists may take a moment…</string>
+    <string name="library_imported_playlists_section">Imported Playlists</string>
+    <string name="library_delete_imported_playlist_title">Delete Imported Playlist</string>
+    <string name="library_delete_imported_playlist_message">Delete local playlist \"%1$s\"?</string>
     <string name="library_created_playlists">Created</string>
     <string name="library_collected_playlists">Playlists</string>
     <string name="library_collected_albums">Albums</string>

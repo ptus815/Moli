@@ -871,6 +871,7 @@ internal class ScriptMusicProvider(
     override fun supportsOriginalTrack(ref: TrackRef): Boolean = originalTrackPlaybackOnly && when (ref.providerId) {
         ProviderIds.NETEASE -> ref.trackId.toLongOrNull()?.let { it > 0 } == true
         "qqmusic" -> ref.trackId.length <= 80 && ref.trackId.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }
+        "imported" -> ref.trackId.isNotBlank()
         else -> false
     }
 
@@ -898,7 +899,9 @@ internal class ScriptMusicProvider(
         requestedQuality: String,
         acceptsResource: (AudioResource) -> Boolean,
     ): AudioResource = validated {
-        if (!supportsOriginalTrack(track.ref) || track.durationMs <= 0) throw SourceException(SourceErrorCode.UNSUPPORTED)
+        if (!supportsOriginalTrack(track.ref) || (track.durationMs <= 0 && track.ref.providerId != "imported")) {
+            throw SourceException(SourceErrorCode.UNSUPPORTED)
+        }
         val levels = when (requestedQuality) {
             "standard", "128k" -> listOf("128k")
             "higher", "exhigh", "320k" -> listOf("320k", "128k")

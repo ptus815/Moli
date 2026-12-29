@@ -37,6 +37,14 @@ interface PlaylistSongCrossRefDao {
     @Query("SELECT songId FROM playlist_song_cross_ref WHERE playlistId = :playlistId ORDER BY sortOrder")
     fun getSongIdsByPlaylist(playlistId: String): Flow<List<String>>
 
+    @Query("""
+        SELECT song.* FROM song
+        INNER JOIN playlist_song_cross_ref AS link ON song.id = link.songId
+        WHERE link.playlistId = :playlistId
+        ORDER BY link.sortOrder ASC
+    """)
+    fun getSongsByPlaylist(playlistId: String): Flow<List<Song>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(crossRef: PlaylistSongCrossRef)
 

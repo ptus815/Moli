@@ -43,7 +43,7 @@ internal object LxPlaybackCatalog {
                 if (track.ref.trackId.toLongOrNull()?.let { it > 0 } != true) return emptyList()
                 return listOf(metadata(track, platform, track.ref.trackId))
             }
-            if (track.ref.providerId != "qqmusic") return emptyList()
+            if (track.ref.providerId != "qqmusic" && track.ref.providerId != "imported") return emptyList()
         }
         val key = track to platform
         return locks[(key.hashCode() and Int.MAX_VALUE) % locks.size].withLock {
@@ -193,7 +193,12 @@ internal object LxPlaybackCatalog {
                 SourceAlbum(album), durationMs = durationMs, version = version)
             candidate to row
         }
-        val selected = matcher.automatic(matcher.rank(origin, candidates.map { it.first }))?.track ?: return null
+        val ranked = matcher.rank(origin, candidates.map { it.first })
+        val selected = matcher.automatic(ranked)?.track
+            ?: if (origin.ref.providerId == "imported" && origin.durationMs <= 0L) {
+                ranked.firstOrNull { it.confidence >= 0.45 }?.track
+            } else null
+        if (selected == null) return null
         val row = candidates.first { it.first.ref == selected.ref }.second
         return metadata(selected, platform, selected.ref.trackId).apply {
             when (platform) {

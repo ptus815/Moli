@@ -354,6 +354,10 @@ fun NavGraphBuilder.navigationBuilder(
                 filterValue = URLDecoder.decode(name, "UTF-8")
                 title = filterValue.substringAfterLast('/').ifEmpty { filterValue.substringAfterLast(":") }
             }
+            "imported_playlist" -> {
+                filterValue = android.net.Uri.decode(name)
+                title = ""
+            }
             "artist" -> {
                 filterValue = name
                 title = name
@@ -627,6 +631,10 @@ fun navigationEntry(
                         title = filterValue.substringAfterLast('/').ifEmpty {
                             filterValue.substringAfterLast(":")
                         }
+                    }
+                    "imported_playlist" -> {
+                        filterValue = android.net.Uri.decode(name)
+                        title = ""
                     }
                     "artist", "album" -> {
                         val decoded = android.net.Uri.decode(name)

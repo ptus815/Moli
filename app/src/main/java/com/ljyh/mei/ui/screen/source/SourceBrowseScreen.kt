@@ -21,6 +21,9 @@ import com.ljyh.mei.ui.screen.history.HistoryViewModel
 import com.ljyh.mei.ui.screen.history.HistoryUiState
 import com.ljyh.mei.ui.screen.podcast.PodcastViewModel
 import com.ljyh.mei.ui.screen.podcast.PodcastTab
+import com.ljyh.mei.data.model.room.Playlist
+import com.ljyh.mei.ui.screen.main.library.ImportedPlaylistViewModel
+import com.ljyh.mei.ui.screen.main.library.component.ImportPlaylistDialog
 import com.ljyh.mei.ui.screen.main.library.component.LibraryCollectionHeading
 import com.ljyh.mei.ui.screen.main.library.component.LibraryCollectionRefresh
 import com.ljyh.mei.ui.screen.main.library.component.EmptyState
@@ -827,6 +830,21 @@ fun SourceLibraryScreen(
             Screen.LibraryCategory.navigate(nav) { addPath(defaultCategory.name) }
         }
     }
+    val importedPlaylistViewModel: ImportedPlaylistViewModel = hiltViewModel()
+    val importedPlaylists by importedPlaylistViewModel.importedPlaylists.collectAsStateWithLifecycle()
+    var showImportPlaylistDialog by rememberSaveable { mutableStateOf(false) }
+    val openImportedPlaylist: (Playlist) -> Unit = { playlist ->
+        Screen.LocalSongList.navigate(nav) {
+            addPath("imported_playlist")
+            addPath(Uri.encode(playlist.id))
+        }
+    }
+    ImportPlaylistDialog(
+        visible = showImportPlaylistDialog,
+        viewModel = importedPlaylistViewModel,
+        onDismiss = { showImportPlaylistDialog = false },
+        onImported = openImportedPlaylist,
+    )
     if (categoryOverview) {
         val categories = if (LibraryCollection.FOLLOWED_ARTISTS in available) overviewPages + LibraryPage.Artists else overviewPages
         MeiloXPinnedListPage(title = stringResource(R.string.app_tab_library), bottomPadding = bottom,
@@ -849,6 +867,32 @@ fun SourceLibraryScreen(
                         },
                         showTopSeparator = index > 0,
                         onClick = { openPage(pageItem) },
+                    )
+                }
+            }
+            item("source-library-import-playlist") {
+                GlasmioListRow(
+                    title = stringResource(R.string.library_import_playlist_title),
+                    systemName = "square.and.arrow.down",
+                    showTopSeparator = categories.isNotEmpty(),
+                    onClick = { showImportPlaylistDialog = true },
+                )
+            }
+            if (importedPlaylists.isNotEmpty()) {
+                item("source-library-overview-imported-heading") {
+                    Box(Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 8.dp)) {
+                        LibraryCollectionHeading(stringResource(R.string.library_imported_playlists_section))
+                    }
+                }
+                items(importedPlaylists, key = { "source-library-overview-imported:${it.id}" }) { playlist ->
+                    LibraryPlaylistRow(
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                        image = playlist.cover,
+                        title = playlist.title,
+                        creator = playlist.authorName,
+                        trackCount = playlist.count,
+                        onClick = { openImportedPlaylist(playlist) },
+                        showDivider = playlist.id != importedPlaylists.lastOrNull()?.id,
                     )
                 }
             }
@@ -885,10 +929,37 @@ fun SourceLibraryScreen(
                         systemName = LibraryPage.Downloads.symbol.systemName,
                         showTopSeparator = false,
                         onClick = { Screen.LibraryCategory.navigate(nav) { addPath(LibraryPage.Downloads.name) } })
+                    GlasmioListRow(title = stringResource(R.string.library_import_playlist_title),
+                        systemName = "square.and.arrow.down",
+                        showTopSeparator = true,
+                        onClick = { showImportPlaylistDialog = true })
+                }
+            }
+            if (importedPlaylists.isNotEmpty()) {
+                item("signed-out-imported-heading") {
+                    Box(Modifier.padding(top = 18.dp, bottom = 8.dp)) {
+                        LibraryCollectionHeading(stringResource(R.string.library_imported_playlists_section))
+                    }
+                }
+                items(importedPlaylists, key = { "signed-out-imported:${it.id}" }) { playlist ->
+                    LibraryPlaylistRow(
+                        modifier = Modifier.padding(horizontal = collectionRowPadding),
+                        image = playlist.cover,
+                        title = playlist.title,
+                        creator = playlist.authorName,
+                        trackCount = playlist.count,
+                        onClick = { openImportedPlaylist(playlist) },
+                        showDivider = playlist.id != importedPlaylists.lastOrNull()?.id,
+                    )
                 }
             }
             item("source-library-sign-in") {
-                Box(Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
+                val signInContainerModifier = if (importedPlaylists.isEmpty()) {
+                    Modifier.fillParentMaxSize()
+                } else {
+                    Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp)
+                }
+                Box(signInContainerModifier, contentAlignment = Alignment.Center) {
                     GlasmioCard(modifier = Modifier.padding(24.dp), onClick = {
                         if (provider is AccountCapability && provider.status == SourceStatus.READY && SourceCapability.ACCOUNT in provider.capabilities) {
                             Screen.SourceAccount.navigate(nav) { addPath(Uri.encode(selectedId)) }
@@ -952,6 +1023,17 @@ fun SourceLibraryScreen(
     }
     val filteredTracks = remember(filtered) {
         filtered.mapNotNull { (it as? SourceItem.TrackItem)?.track }
+    }
+    val filteredImportedPlaylists = remember(importedPlaylists, query.text, playlistFilter, page) {
+        if (page != LibraryPage.Playlists || playlistFilter == "saved") emptyList()
+        else {
+            val needle = query.text.trim()
+            if (needle.isEmpty()) importedPlaylists
+            else importedPlaylists.filter {
+                it.title.contains(needle, ignoreCase = true) ||
+                    it.authorName.contains(needle, ignoreCase = true)
+            }
+        }
     }
     val trackFavorites = if (page == LibraryPage.Songs) viewModel.trackFavorites.state.collectAsStateWithLifecycle().value else null
     val currentFilteredTracks = rememberUpdatedState(filteredTracks)
@@ -1092,17 +1174,47 @@ fun SourceLibraryScreen(
                     if (page == LibraryPage.Playlists) item("source-library-filter") { GlasmioSegmentedControl(
                         items = listOf("all" to stringResource(R.string.library_filter_all), "created" to stringResource(R.string.library_filter_created), "saved" to stringResource(R.string.library_filter_subscribed)),
                         selected = playlistFilter, onSelected = { playlistFilter = it }, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) }
-                    if (page == LibraryPage.Playlists && query.text.isBlank() && hasListeningRank && rankAccount != null) {
-                        item("source-library-playlist-rank") {
+                    if (page == LibraryPage.Playlists && query.text.isBlank()) {
+                        val showListeningRank = hasListeningRank && rankAccount != null
+                        item("source-library-playlist-actions") {
                             GlasmioGroupedList(Modifier.padding(bottom = 12.dp)) {
-                                GlasmioListRow(title = stringResource(R.string.account_listening_rank), systemName = "chart.bar.xaxis",
-                                    showTopSeparator = false, onClick = {
-                                        Screen.AccountListeningRank.navigate(nav) {
-                                            addPath(Uri.encode(rankAccount.ref.accountId.value))
-                                            addQuery("providerId", Uri.encode(selectedId))
-                                        }
-                                    })
+                                if (showListeningRank) {
+                                    GlasmioListRow(title = stringResource(R.string.account_listening_rank), systemName = "chart.bar.xaxis",
+                                        showTopSeparator = false, onClick = {
+                                            Screen.AccountListeningRank.navigate(nav) {
+                                                addPath(Uri.encode(rankAccount.ref.accountId.value))
+                                                addQuery("providerId", Uri.encode(selectedId))
+                                            }
+                                        })
+                                }
+                                GlasmioListRow(
+                                    title = stringResource(R.string.library_import_playlist_title),
+                                    systemName = "square.and.arrow.down",
+                                    showTopSeparator = showListeningRank,
+                                    onClick = { showImportPlaylistDialog = true },
+                                )
                             }
+                        }
+                    }
+                    if (page == LibraryPage.Playlists && filteredImportedPlaylists.isNotEmpty()) {
+                        item("source-library-imported-heading") {
+                            Box(Modifier.padding(bottom = 8.dp)) {
+                                LibraryCollectionHeading(stringResource(R.string.library_imported_playlists_section))
+                            }
+                        }
+                        items(filteredImportedPlaylists, key = { "source-library-imported:${it.id}" }) { playlist ->
+                            LibraryPlaylistRow(
+                                modifier = rowPaddingModifier,
+                                image = playlist.cover,
+                                title = playlist.title,
+                                creator = playlist.authorName,
+                                trackCount = playlist.count,
+                                onClick = { openImportedPlaylist(playlist) },
+                                showDivider = playlist.id != filteredImportedPlaylists.lastOrNull()?.id,
+                            )
+                        }
+                        if (filtered.isNotEmpty()) {
+                            item("source-library-imported-spacer") { Spacer(Modifier.height(12.dp)) }
                         }
                     }
                     val canPlay = filteredTracks.isNotEmpty()
@@ -1212,7 +1324,7 @@ fun SourceLibraryScreen(
                             else -> Unit
                         }
                     }
-                        if (hasCoreCollection || page == LibraryPage.Artists) sourceBrowseStatus(combined, filtered.size, emptyText,
+                        if (hasCoreCollection || page == LibraryPage.Artists) sourceBrowseStatus(combined, filtered.size + filteredImportedPlaylists.size, emptyText,
                             emptySymbol = page.symbol,
                             trackSkeleton = page == LibraryPage.Songs,
                             onRetry = { refresh() }, onLoadMore = ::more, onConfigure = { openSourceConfiguration(viewModel.pluginId(), nav) })

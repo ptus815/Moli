@@ -767,6 +767,16 @@
     <string name="load_failed_message">載入失敗：%1$s</string>
     <string name="no_search_results">暫無搜尋結果</string>
     <string name="library_sign_in">登入以同步音樂庫</string>
+    <string name="library_import_playlist_title">匯入歌單</string>
+    <string name="library_import_playlist_subtitle">平台歌單連結 · 最多 5000 首</string>
+    <string name="library_import_playlist_placeholder">貼上音樂平台歌單連結</string>
+    <string name="library_import_playlist_platforms_hint">支援 QQ、網易雲、酷我、酷狗、咪咕、汽水、波點、JOOX、B站、蘋果公開歌單連結；B站僅支援公開收藏夾。匯入後保存在本機收藏歌單裡。</string>
+    <string name="library_import_playlist_confirm">確認匯入</string>
+    <string name="library_import_playlist_importing">匯入中…</string>
+    <string name="library_import_playlist_parsing_hint">正在解析並匯入歌單，曲目較多時請稍候…</string>
+    <string name="library_imported_playlists_section">本機匯入歌單</string>
+    <string name="library_delete_imported_playlist_title">刪除匯入歌單</string>
+    <string name="library_delete_imported_playlist_message">確定刪除本機歌單「%1$s」嗎？</string>
     <string name="library_created_playlists">建立歌單</string>
     <string name="library_collected_playlists">收藏歌單</string>
     <string name="library_collected_albums">收藏專輯</string>

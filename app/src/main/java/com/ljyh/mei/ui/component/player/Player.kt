@@ -371,8 +371,8 @@ fun BottomSheetPlayer(
             }
         }
     }
-    LaunchedEffect(presentation.isExpanded) {
-        if (stateContainer.mvVisible && !presentation.isExpanded) {
+    LaunchedEffect(presentation.isCollapsed) {
+        if (stateContainer.mvVisible && presentation.isCollapsed) {
             stateContainer.closeMv(resumeAudio = true)
         }
     }

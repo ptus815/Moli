@@ -16,6 +16,9 @@ interface PlaylistDao {
     @Query("SELECT * FROM playlist where author=:author")
     suspend fun getPlaylistByAuthor(author: String): List<Playlist>
 
+    @Query("SELECT * FROM playlist WHERE author = :author ORDER BY updatedAt DESC")
+    fun observePlaylistsByAuthor(author: String): Flow<List<Playlist>>
+
     @Query("SELECT * FROM playlist")
     fun getAllPlaylist(): Flow<List<Playlist>>
 
