@@ -234,59 +234,9 @@ internal fun AppleMusicPlayer(
     val currentExpanded = rememberUpdatedState(sheetExpanded)
 
 
-    val swipeToLyricsThresholdPx = with(density) { 48.dp.toPx() }
-    val latestPage by rememberUpdatedState(page)
-    val latestSheetExpanded by rememberUpdatedState(sheetExpanded)
-    val latestMvVisible by rememberUpdatedState(stateContainer.mvVisible)
-
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .pointerInput(Unit) {
-                val touchSlop = viewConfiguration.touchSlop
-                awaitPointerEventScope {
-                    while (true) {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        if (!latestSheetExpanded || latestMvVisible) continue
-                        val startPage = latestPage
-                        if (startPage == AppleMusicPlayerPage.Queue) continue
-                        var totalDx = 0f
-                        var totalDy = 0f
-                        var lockedHorizontal = false
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Main)
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) break
-                            if (change.isConsumed) break
-                            val delta = change.position - change.previousPosition
-                            totalDx += delta.x
-                            totalDy += delta.y
-                            if (!lockedHorizontal) {
-                                if (kotlin.math.abs(totalDy) > touchSlop &&
-                                    kotlin.math.abs(totalDy) >= kotlin.math.abs(totalDx)
-                                ) {
-                                    break
-                                }
-                                if (kotlin.math.abs(totalDx) > touchSlop &&
-                                    kotlin.math.abs(totalDx) > kotlin.math.abs(totalDy) * 1.35f
-                                ) {
-                                    lockedHorizontal = true
-                                }
-                            }
-                            if (lockedHorizontal) {
-                                change.consume()
-                                if (startPage == AppleMusicPlayerPage.Artwork && totalDx <= -swipeToLyricsThresholdPx) {
-                                    page = AppleMusicPlayerPage.Lyrics
-                                    break
-                                } else if (startPage == AppleMusicPlayerPage.Lyrics && totalDx >= swipeToLyricsThresholdPx) {
-                                    page = AppleMusicPlayerPage.Artwork
-                                    break
-                                }
-                            }
-                        }
-                    }
-                }
-            }
             .onGloballyPositioned { coordinates ->
                 playerCoordinates = coordinates
                 val bounds = coordinates.boundsInRoot()
@@ -493,9 +443,57 @@ internal fun AppleMusicPlayer(
                 miniPlayer(gestures, MiniPlayerActions(onClick = expandPlayer))
             }
         ) {
+            val swipeToLyricsThresholdPx = with(density) { 48.dp.toPx() }
+            val latestPage by rememberUpdatedState(page)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .then(
+                        if (sheetExpanded && !stateContainer.mvVisible && !showQueue) {
+                            Modifier.pointerInput(Unit) {
+                                val touchSlop = viewConfiguration.touchSlop
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        val startPage = latestPage
+                                        var totalDx = 0f
+                                        var totalDy = 0f
+                                        var lockedHorizontal = false
+                                        while (true) {
+                                            val event = awaitPointerEvent(PointerEventPass.Main)
+                                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                            if (!change.pressed || change.isConsumed) break
+                                            val delta = change.position - change.previousPosition
+                                            totalDx += delta.x
+                                            totalDy += delta.y
+                                            if (!lockedHorizontal) {
+                                                if (kotlin.math.abs(totalDy) > touchSlop &&
+                                                    kotlin.math.abs(totalDy) >= kotlin.math.abs(totalDx)
+                                                ) {
+                                                    break
+                                                }
+                                                if (kotlin.math.abs(totalDx) > touchSlop &&
+                                                    kotlin.math.abs(totalDx) > kotlin.math.abs(totalDy) * 1.35f
+                                                ) {
+                                                    lockedHorizontal = true
+                                                }
+                                            }
+                                            if (lockedHorizontal) {
+                                                change.consume()
+                                                if (startPage == AppleMusicPlayerPage.Artwork && totalDx <= -swipeToLyricsThresholdPx) {
+                                                    page = AppleMusicPlayerPage.Lyrics
+                                                    break
+                                                } else if (startPage == AppleMusicPlayerPage.Lyrics && totalDx >= swipeToLyricsThresholdPx) {
+                                                    page = AppleMusicPlayerPage.Artwork
+                                                    break
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else Modifier,
+                    )
                     .graphicsLayer()
                     .layerBackdrop(playerContentBackdrop, reuseContent = true)
                     .trackBackdropPosition(playerContentBackdrop),
