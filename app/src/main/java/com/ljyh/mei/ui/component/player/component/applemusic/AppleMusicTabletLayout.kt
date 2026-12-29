@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -63,7 +64,6 @@ import com.kyant.shapes.Capsule
 import com.ljyh.mei.R
 import com.ljyh.mei.constants.LoopPlaybackKey
 import com.ljyh.mei.ui.component.player.component.LyricScreen
-import com.ljyh.mei.ui.component.player.component.MvPlayButton
 import com.ljyh.mei.ui.component.player.component.PlayerControls
 import com.ljyh.mei.ui.component.player.component.PlayerPageActionButton
 import com.ljyh.mei.ui.component.player.component.PlayerProgressSection
@@ -181,7 +181,18 @@ fun AppleMusicTabletLayout(
                         playerConnection = stateContainer.playerConnection,
                         mediaMetadata = it,
                         isPlaying = isPlaying,
-                        modifier = Modifier.size(paneWidth)
+                        onClick = if (sheetExpanded && !it.isPodcast && !stateContainer.mvVisible) stateContainer::openMv else null,
+                        modifier = Modifier
+                            .size(paneWidth)
+                            .onGloballyPositioned { coords ->
+                                if (sheetExpanded && !stateContainer.mvVisible) {
+                                    val bounds = coords.boundsInRoot()
+                                    if (stateContainer.mvInlineAnchorBounds != bounds) {
+                                        stateContainer.mvInlineAnchorBounds = bounds
+                                    }
+                                }
+                            }
+                            .graphicsLayer { alpha = if (stateContainer.mvVisible) 0f else 1f },
                     )
                 }
 
@@ -191,16 +202,7 @@ fun AppleMusicTabletLayout(
                         .onSizeChanged { footerHeightPx = it.height },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    if (mediaMetadata != null && mediaMetadata?.isPodcast != true) {
-                        Spacer(Modifier.height(6.dp))
-                        MvPlayButton(
-                            enabled = sheetExpanded,
-                            onClick = stateContainer::openMv,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                    } else {
-                        Spacer(Modifier.height(36.dp))
-                    }
+                    Spacer(Modifier.height(36.dp))
                     mediaMetadata?.let {
                         val albumTitleStyle = MaterialTheme.typography.titleMedium.copy(
                             fontSize = 18.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold,

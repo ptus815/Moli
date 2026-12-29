@@ -1380,15 +1380,12 @@
 
 
     <!-- MV 播放 -->
-    <string name="player_mv_button">观看 MV</string>
     <string name="player_mv_close">关闭 MV</string>
     <string name="player_mv_loading">正在加载 MV…</string>
     <string name="player_mv_unavailable">当前歌曲暂无可用 MV</string>
     <string name="player_mv_load_failed">MV 加载失败</string>
     <string name="player_mv_retry">重试</string>
-    <string name="player_mv_fullscreen">全屏播放</string>
-    <string name="player_mv_exit_fullscreen">退出全屏</string>
-    <string name="player_mv_quality">清晰度</string>
+    <string name="player_mv_fullscreen">全屏</string>
 
     <!-- 进度条样式 -->
     <string name="appearance_progress_linear_notes">直线音符</string>
@@ -1399,7 +1396,6 @@
 
     <!-- 流式 MV 短视频流 -->
     <string name="mv_feed_title">流式 MV</string>
-    <string name="mv_feed_short_label">刷 MV</string>
     <string name="mv_feed_loading">正在发现精选 MV…</string>
     <string name="mv_feed_empty">暂时没有获取到 MV，点此换一批</string>
     <string name="mv_feed_like">喜欢</string>

@@ -361,19 +361,31 @@ fun BottomSheetPlayer(
         )
     }
 
+    val currentMvTrackKey: Any? = currentMetadata?.trackRef ?: currentMetadata?.id
+    val lastMvTrackKey = remember { arrayOf(currentMvTrackKey) }
+    LaunchedEffect(currentMvTrackKey) {
+        if (lastMvTrackKey[0] != currentMvTrackKey) {
+            lastMvTrackKey[0] = currentMvTrackKey
+            if (stateContainer.mvVisible) {
+                stateContainer.closeMv(resumeAudio = false)
+            }
+        }
+    }
+    LaunchedEffect(presentation.isExpanded) {
+        if (stateContainer.mvVisible && !presentation.isExpanded) {
+            stateContainer.closeMv(resumeAudio = true)
+        }
+    }
+
     if (stateContainer.mvVisible) {
         val mvState by stateContainer.playerViewModel.mvState.collectAsStateWithLifecycle()
-        val openMvFeed = com.ljyh.mei.ui.screen.mv.LocalOpenMvFeed.current
-        com.ljyh.mei.ui.component.player.component.MvFullscreenPlayerOverlay(
+        com.ljyh.mei.ui.component.player.component.MvPlayerOverlay(
             mvState = mvState,
+            inlineAnchorBounds = stateContainer.mvInlineAnchorBounds,
             onRetry = {
                 stateContainer.playerViewModel.loadMv(stateContainer.mediaMetadata.value, forceRefresh = true)
             },
             onDismiss = { stateContainer.closeMv(resumeAudio = true) },
-            onOpenMvFeed = {
-                stateContainer.closeMv(resumeAudio = false)
-                openMvFeed()
-            },
             modifier = Modifier.fillMaxSize(),
         )
     }

@@ -121,6 +121,9 @@ class PlayerStateContainer(
     var mvVisible by mutableStateOf(false)
         internal set
 
+    var mvInlineAnchorBounds by mutableStateOf<androidx.compose.ui.geometry.Rect?>(null)
+        internal set
+
     private var wasMusicPlayingBeforeMv = false
 
     internal fun openMv() {

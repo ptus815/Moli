@@ -1387,15 +1387,12 @@
 
 
     <!-- MV Playback -->
-    <string name="player_mv_button">Watch MV</string>
     <string name="player_mv_close">Close MV</string>
     <string name="player_mv_loading">Loading MV…</string>
     <string name="player_mv_unavailable">No MV available for this song</string>
     <string name="player_mv_load_failed">Failed to load MV</string>
     <string name="player_mv_retry">Retry</string>
     <string name="player_mv_fullscreen">Fullscreen</string>
-    <string name="player_mv_exit_fullscreen">Exit fullscreen</string>
-    <string name="player_mv_quality">Quality</string>
 
     <!-- Progress Bar Styles -->
     <string name="appearance_progress_linear_notes">Linear Notes</string>
@@ -1406,7 +1403,6 @@
 
     <!-- Streaming MV Feed -->
     <string name="mv_feed_title">MV Stream</string>
-    <string name="mv_feed_short_label">MV Feed</string>
     <string name="mv_feed_loading">Discovering MVs…</string>
     <string name="mv_feed_empty">Couldn\'t load MVs right now</string>
     <string name="mv_feed_like">Like</string>

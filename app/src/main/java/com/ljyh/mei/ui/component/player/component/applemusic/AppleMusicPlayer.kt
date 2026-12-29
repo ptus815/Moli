@@ -107,7 +107,6 @@ import com.ljyh.mei.constants.ThumbnailCornerRadius
 import com.ljyh.mei.ui.component.player.MiniPlayerActions
 import com.ljyh.mei.ui.component.player.component.FluidBackground
 import com.ljyh.mei.ui.component.player.component.LyricScreen
-import com.ljyh.mei.ui.component.player.component.MvPlayButton
 import com.ljyh.mei.ui.component.player.component.PlayerControlsSection
 import com.ljyh.mei.ui.component.player.component.playerAdditiveLayer
 import com.ljyh.mei.ui.component.player.overlay.PlayerOverlayHandler
@@ -309,7 +308,6 @@ internal fun AppleMusicPlayer(
         val previousTop = topSafeArea + verticalBias.coerceAtLeast(with(density) { fmTopInset.toPx() })
 
         val previousStart = (maxWidthPx - previousSize) / 2
-        val mvButtonReservation = with(density) { 44.dp.toPx() }
         val normalBounds = appleMusicAlbumBounds(
             Rect(previousStart, previousTop, previousStart + previousSize,
                 maxOf(previousTop + previousSize, artworkTopLimit + preferredArtworkSize)),
@@ -317,10 +315,26 @@ internal fun AppleMusicPlayer(
             // Flamingo uses 15.dp outer padding plus 9.dp inner padding while playing.
             horizontalInset = with(density) { AppleMusicDimensions.artworkInset.toPx() },
             topLimit = artworkTopLimit,
-            bottomLimit = if (showAlbumInfo) albumTop - mvButtonReservation
+            bottomLimit = if (showAlbumInfo) albumTop - minTopMargin
                 else maxHeightPx - measuredControlsHeight - minTopMargin,
         )
         val normalSize = normalBounds.width
+
+        // Publish cover anchor bounds in root coordinates for the inline rectangular MV player.
+        val mvInlineBounds = remember(normalBounds, playerBoundsInRoot) {
+            val rootOffset = playerBoundsInRoot?.topLeft ?: Offset.Zero
+            normalBounds.translate(rootOffset)
+        }
+        LaunchedEffect(mvInlineBounds, sheetExpanded, showDetail) {
+            if (sheetExpanded && !showDetail && stateContainer.mvInlineAnchorBounds != mvInlineBounds) {
+                stateContainer.mvInlineAnchorBounds = mvInlineBounds
+            }
+        }
+        LaunchedEffect(showDetail) {
+            if (stateContainer.mvVisible && showDetail) {
+                stateContainer.closeMv(resumeAudio = true)
+            }
+        }
 
         // C. Header (Top Left Small)
         val headerSize = with(density) { AppleMusicDimensions.headerSize.toPx() }
@@ -344,7 +358,10 @@ internal fun AppleMusicPlayer(
             )
         }
         val headerArtworkOpacity = { 1f - (1f - queueTarget().opacity) * queueHeaderFraction.value }
-        val artworkOpacity = { 1f - (1f - headerArtworkOpacity()) * lyricAnimFraction.value }
+        val artworkOpacity = {
+            if (stateContainer.mvVisible && !showDetail) 0f
+            else 1f - (1f - headerArtworkOpacity()) * lyricAnimFraction.value
+        }
         val inlineHeaderVisible = showQueue && headerInteractive && queueHeaderSettled
         // Metadata hands off to the real row, not the artwork's clamped endpoint.
         val metadataHeaderTop = {
@@ -789,27 +806,6 @@ internal fun AppleMusicPlayer(
                         }
                     }
                 }
-
-                // Pure white MV icon centered directly below the album cover (above title row).
-                val showMvButton = showAlbumInfo && mediaMetadata != null && mediaMetadata?.isPodcast != true
-                if (showMvButton) {
-                    val mvButtonHeightPx = with(density) { 40.dp.toPx() }
-                    val minTop = normalBounds.bottom
-                    val maxTop = (albumTop - mvButtonHeightPx).coerceAtLeast(minTop)
-                    val mvButtonTop = ((normalBounds.bottom + albumTop - mvButtonHeightPx) / 2f).coerceIn(minTop, maxTop)
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .absoluteOffset { IntOffset(0, mvButtonTop.roundToInt()) }
-                            .playerInfoVisibility(albumInfoVisible)
-                            .graphicsLayer { alpha = albumInfoAlpha.value },
-                    ) {
-                        MvPlayButton(
-                            enabled = sheetExpanded && !showDetail && albumInteractive,
-                            onClick = stateContainer::openMv,
-                        )
-                    }
-                }
             }
             Box(
                 modifier = Modifier
@@ -859,8 +855,12 @@ internal fun AppleMusicPlayer(
                         )
                         .playerArtworkAppearance(artworkFrame, artworkOpacity)
                         .then(
-                            if (sheetExpanded && !inlineHeaderVisible) Modifier.clickable {
-                                page = if (showDetail) AppleMusicPlayerPage.Artwork else AppleMusicPlayerPage.Lyrics
+                            if (sheetExpanded && !inlineHeaderVisible && !(stateContainer.mvVisible && !showDetail)) Modifier.clickable {
+                                if (showDetail) {
+                                    page = AppleMusicPlayerPage.Artwork
+                                } else if (mediaMetadata != null && mediaMetadata?.isPodcast != true) {
+                                    stateContainer.openMv()
+                                }
                             }
                             else Modifier.clearAndSetSemantics { },
                         )

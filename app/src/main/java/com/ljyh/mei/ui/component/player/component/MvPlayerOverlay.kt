@@ -18,6 +18,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -36,7 +38,6 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -46,7 +47,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,16 +54,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -77,92 +79,68 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.kyant.capsule.ContinuousRoundedRectangle
 import com.kyant.shapes.Capsule
 import com.ljyh.mei.R
 import com.ljyh.mei.source.mv.MV_USER_AGENT
 import com.ljyh.mei.source.mv.MvInfo
+import com.ljyh.mei.source.mv.MvRepository
 import com.ljyh.mei.source.mv.MvUiState
 import com.ljyh.mei.utils.TimeUtils.makeTimeString
 import io.github.neoruaa.glasmio.icons.SfIcon
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlin.math.roundToInt
 
 /**
- * Pure white MV icon button (no background pill, no "MV" text).
- */
-@Composable
-fun MvPlayButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-) {
-    Box(
-        modifier = modifier
-            .size(40.dp)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                enabled = enabled,
-                role = Role.Button,
-                onClick = onClick,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_mv_play),
-            contentDescription = stringResource(R.string.player_mv_button),
-            tint = Color.White,
-            modifier = Modifier.size(28.dp),
-        )
-    }
-}
-
-/**
- * Direct in-Activity fullscreen MV player overlay.
- *
- * Mounted outside portrait/tablet layout switches so rotating between portrait and landscape
- * never unmounts the player, never resets requestedOrientation, and never interrupts ExoPlayer.
+ * Unified MV player overlay that opens inline as a sleek 16:9 widescreen rectangle over the
+ * cover area and switches seamlessly to landscape fullscreen without recreating ExoPlayer or TextureView.
  */
 @OptIn(UnstableApi::class)
 @Composable
-fun MvFullscreenPlayerOverlay(
+fun MvPlayerOverlay(
     mvState: MvUiState,
+    inlineAnchorBounds: Rect?,
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
-    onOpenMvFeed: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val view = LocalView.current
+    val density = LocalDensity.current
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    // Default portrait; 1-tap toggle switches cleanly to landscape and restores on close.
-    var preferLandscape by remember { mutableStateOf(false) }
+    // Default inline rectangular portrait mode; toggle switches to landscape fullscreen and back.
+    var isFullscreen by remember { mutableStateOf(false) }
+
+    val isCompactDevice = configuration.smallestScreenWidthDp < 600
+    val previousOrientation = remember(activity) {
+        activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
     DisposableEffect(activity) {
-        val previousOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         onDispose {
             activity?.requestedOrientation = previousOrientation
         }
     }
-    LaunchedEffect(activity, preferLandscape) {
-        activity?.requestedOrientation = if (preferLandscape) {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    LaunchedEffect(activity, isFullscreen, isCompactDevice) {
+        activity?.requestedOrientation = when {
+            isFullscreen -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            isCompactDevice -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            else -> previousOrientation
         }
     }
 
-    // Hide system bars in landscape fullscreen directly on the Activity window.
-    DisposableEffect(activity, view, isLandscape, configuration) {
+    // Hide system bars only in fullscreen mode.
+    DisposableEffect(activity, view, isFullscreen, isLandscape) {
         val window = activity?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
         controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (isLandscape) {
+        if (isFullscreen) {
             controller?.hide(WindowInsetsCompat.Type.systemBars())
         } else {
             controller?.show(WindowInsetsCompat.Type.systemBars())
@@ -173,26 +151,24 @@ fun MvFullscreenPlayerOverlay(
     }
 
     BackHandler {
-        if (preferLandscape) {
-            preferLandscape = false
+        if (isFullscreen) {
+            isFullscreen = false
         } else {
             onDismiss()
         }
     }
 
-    var selectedQualityIndex by remember(mvState) { mutableIntStateOf(0) }
+    // Always play the highest available resolution stream (MvRepository sorts descending).
     val mvInfo = (mvState as? MvUiState.Ready)?.mv
-    val activeStream = mvInfo?.streams?.getOrNull(
-        selectedQualityIndex.coerceIn(0, (mvInfo.streams.size - 1).coerceAtLeast(0)),
-    )
+    val activeStream = mvInfo?.preferredStream
 
     val exoPlayer = remember(context, mvInfo?.referer) {
         if (mvInfo == null) null
         else {
-            val dataSourceFactory = OkHttpDataSource.Factory(com.ljyh.mei.source.mv.MvRepository.videoHttpClient)
+            val dataSourceFactory = OkHttpDataSource.Factory(MvRepository.videoHttpClient)
                 .setUserAgent(MV_USER_AGENT)
                 .setDefaultRequestProperties(mapOf("Referer" to mvInfo.referer))
-            val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(4_000, 12_000, 1_000, 2_000)
                 .setTargetBufferBytes(8 * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(false)
@@ -249,10 +225,8 @@ fun MvFullscreenPlayerOverlay(
     LaunchedEffect(exoPlayer, activeStream?.url) {
         val player = exoPlayer ?: return@LaunchedEffect
         val stream = activeStream ?: return@LaunchedEffect
-        val resumePos = player.currentPosition.coerceAtLeast(0L)
         player.setMediaItem(MediaItem.fromUri(stream.url))
         player.prepare()
-        if (resumePos > 0L) player.seekTo(resumePos)
         player.playWhenReady = true
     }
 
@@ -264,114 +238,125 @@ fun MvFullscreenPlayerOverlay(
     }
 
     val safeInsets = WindowInsets.statusBars.union(WindowInsets.navigationBars).union(WindowInsets.displayCutout)
+    val statusBarTopPx = WindowInsets.statusBars.getTop(density).toFloat()
+    val inlineShape = remember { ContinuousRoundedRectangle(14.dp) }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .clickable(
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val containerWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+        val containerHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+
+        val playerContainerModifier = if (isFullscreen) {
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+        } else {
+            val horizontalMarginPx = with(density) { 12.dp.toPx() }
+            val fallbackWidth = (containerWidthPx - horizontalMarginPx * 2f).coerceAtLeast(1f)
+            val isCompactWidth = containerWidthPx < with(density) { 600.dp.toPx() }
+            val rectWidthPx = (inlineAnchorBounds?.width?.takeIf { it > 1f }
+                ?.let { if (isCompactWidth) maxOf(it, fallbackWidth) else it }
+                ?: fallbackWidth).coerceAtMost(containerWidthPx)
+            val rectHeightPx = (rectWidthPx * 9f / 16f).coerceAtMost(containerHeightPx * 0.55f)
+            val centerX = inlineAnchorBounds?.center?.x ?: (containerWidthPx / 2f)
+            val centerY = inlineAnchorBounds?.center?.y ?: (containerHeightPx * 0.34f)
+            val minTopPx = statusBarTopPx + with(density) { 36.dp.toPx() }
+            val leftPx = (centerX - rectWidthPx / 2f).coerceIn(0f, (containerWidthPx - rectWidthPx).coerceAtLeast(0f))
+            val topPx = (centerY - rectHeightPx / 2f).coerceIn(minTopPx, (containerHeightPx - rectHeightPx).coerceAtLeast(minTopPx))
+
+            Modifier
+                .offset { IntOffset(leftPx.roundToInt(), topPx.roundToInt()) }
+                .size(
+                    width = with(density) { rectWidthPx.toDp() },
+                    height = with(density) { rectHeightPx.toDp() },
+                )
+                .shadow(14.dp, inlineShape)
+                .clip(inlineShape)
+                .background(Color.Black)
+        }
+
+        Box(
+            modifier = playerContainerModifier.clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = { controlsVisible = !controlsVisible },
             ),
-        contentAlignment = Alignment.Center,
-    ) {
-        when (mvState) {
-            is MvUiState.Idle, is MvUiState.Loading -> {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        strokeWidth = 2.5.dp,
-                        modifier = Modifier.size(34.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.player_mv_loading),
-                        color = Color.White.copy(alpha = 0.85f),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
+            contentAlignment = Alignment.Center,
+        ) {
+            when (mvState) {
+                is MvUiState.Idle, is MvUiState.Loading -> {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(30.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.player_mv_loading),
+                            color = Color.White.copy(alpha = 0.85f),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
-                MvCircleIconButton(
-                    systemName = "xmark",
-                    contentDescription = stringResource(R.string.player_mv_close),
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .windowInsetsPadding(safeInsets)
-                        .padding(16.dp),
-                )
-            }
 
-            is MvUiState.Unavailable -> {
-                Column(
-                    modifier = Modifier.padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    SfIcon("film", null, size = 38.dp, tint = Color.White.copy(alpha = 0.55f))
-                    Text(
-                        text = stringResource(R.string.player_mv_unavailable),
-                        color = Color.White.copy(alpha = 0.85f),
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        MvOverlayPillButton(text = stringResource(R.string.player_mv_retry), onClick = onRetry)
-                        if (onOpenMvFeed != null) {
-                            MvOverlayPillButton(text = stringResource(R.string.mv_feed_short_label), onClick = onOpenMvFeed)
+                is MvUiState.Unavailable -> {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        SfIcon("film", null, size = 32.dp, tint = Color.White.copy(alpha = 0.55f))
+                        Text(
+                            text = stringResource(R.string.player_mv_unavailable),
+                            color = Color.White.copy(alpha = 0.85f),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            MvOverlayPillButton(text = stringResource(R.string.player_mv_retry), onClick = onRetry)
+                            MvOverlayPillButton(text = stringResource(R.string.player_mv_close), onClick = onDismiss)
                         }
-                        MvOverlayPillButton(text = stringResource(R.string.player_mv_close), onClick = onDismiss)
                     }
                 }
-            }
 
-            is MvUiState.Error -> {
-                Column(
-                    modifier = Modifier.padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    SfIcon("video", null, size = 38.dp, tint = Color.White.copy(alpha = 0.55f))
-                    Text(
-                        text = stringResource(R.string.player_mv_load_failed),
-                        color = Color.White.copy(alpha = 0.85f),
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        MvOverlayPillButton(text = stringResource(R.string.player_mv_retry), onClick = onRetry)
-                        MvOverlayPillButton(text = stringResource(R.string.player_mv_close), onClick = onDismiss)
+                is MvUiState.Error -> {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        SfIcon("video", null, size = 32.dp, tint = Color.White.copy(alpha = 0.55f))
+                        Text(
+                            text = stringResource(R.string.player_mv_load_failed),
+                            color = Color.White.copy(alpha = 0.85f),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            MvOverlayPillButton(text = stringResource(R.string.player_mv_retry), onClick = onRetry)
+                            MvOverlayPillButton(text = stringResource(R.string.player_mv_close), onClick = onDismiss)
+                        }
                     }
                 }
-            }
 
-            is MvUiState.Ready -> {
-                if (exoPlayer != null) {
-                    MvFullscreenVideoContent(
-                        exoPlayer = exoPlayer,
-                        mvInfo = mvState.mv,
-                        selectedQualityIndex = selectedQualityIndex,
-                        onCycleQuality = {
-                            if (mvState.mv.streams.size > 1) {
-                                selectedQualityIndex = (selectedQualityIndex + 1) % mvState.mv.streams.size
-                            }
-                        },
-                        isVideoPlaying = isVideoPlaying,
-                        isBuffering = isBuffering,
-                        videoAspectRatio = videoAspectRatio,
-                        controlsVisible = controlsVisible,
-                        isLandscape = isLandscape,
-                        safeInsets = safeInsets,
-                        onTogglePlayPause = {
-                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                        },
-                        onToggleOrientation = { preferLandscape = !preferLandscape },
-                        onOpenMvFeed = onOpenMvFeed,
-                        onClose = {
-                            if (preferLandscape) preferLandscape = false else onDismiss()
-                        },
-                        accentColor = Color.White,
-                    )
+                is MvUiState.Ready -> {
+                    if (exoPlayer != null) {
+                        MvVideoSurfaceAndControls(
+                            exoPlayer = exoPlayer,
+                            mvInfo = mvState.mv,
+                            isVideoPlaying = isVideoPlaying,
+                            isBuffering = isBuffering,
+                            videoAspectRatio = videoAspectRatio,
+                            controlsVisible = controlsVisible,
+                            isFullscreen = isFullscreen,
+                            safeInsets = safeInsets,
+                            onTogglePlayPause = {
+                                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                            },
+                            onEnterFullscreen = { isFullscreen = true },
+                            onExitToPortrait = { isFullscreen = false },
+                        )
+                    }
                 }
             }
         }
@@ -380,28 +365,20 @@ fun MvFullscreenPlayerOverlay(
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun MvFullscreenVideoContent(
+private fun MvVideoSurfaceAndControls(
     exoPlayer: ExoPlayer,
     mvInfo: MvInfo,
-    selectedQualityIndex: Int,
-    onCycleQuality: () -> Unit,
     isVideoPlaying: Boolean,
     isBuffering: Boolean,
     videoAspectRatio: Float,
     controlsVisible: Boolean,
-    isLandscape: Boolean,
+    isFullscreen: Boolean,
     safeInsets: WindowInsets,
     onTogglePlayPause: () -> Unit,
-    onToggleOrientation: () -> Unit,
-    onOpenMvFeed: (() -> Unit)?,
-    onClose: () -> Unit,
-    accentColor: Color,
+    onEnterFullscreen: () -> Unit,
+    onExitToPortrait: () -> Unit,
 ) {
-    val activeStream = mvInfo.streams.getOrNull(
-        selectedQualityIndex.coerceIn(0, (mvInfo.streams.size - 1).coerceAtLeast(0)),
-    )
-
-    androidx.compose.foundation.layout.BoxWithConstraints(
+    BoxWithConstraints(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
@@ -431,6 +408,15 @@ private fun MvFullscreenVideoContent(
             modifier = videoModifier,
         )
 
+        val scrimBrush = remember(isFullscreen) {
+            Brush.verticalGradient(
+                0f to Color.Black.copy(alpha = if (isFullscreen) 0.55f else 0.35f),
+                0.28f to Color.Transparent,
+                0.68f to Color.Transparent,
+                1f to Color.Black.copy(alpha = 0.78f),
+            )
+        }
+
         AnimatedVisibility(
             visible = controlsVisible || isBuffering || !isVideoPlaying,
             enter = fadeIn(),
@@ -440,31 +426,17 @@ private fun MvFullscreenVideoContent(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color.Black.copy(alpha = 0.65f),
-                            0.28f to Color.Transparent,
-                            0.72f to Color.Transparent,
-                            1f to Color.Black.copy(alpha = 0.80f),
-                        ),
-                    ),
+                    .background(scrimBrush),
             ) {
-                // Top Bar
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .windowInsetsPadding(safeInsets)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    MvCircleIconButton(
-                        systemName = "xmark",
-                        contentDescription = stringResource(R.string.player_mv_close),
-                        onClick = onClose,
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
+                // Clean title in fullscreen only (zero top icons: no close X, no MV feed pill, no quality badge).
+                if (isFullscreen) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .fillMaxWidth()
+                            .windowInsetsPadding(safeInsets)
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                    ) {
                         Text(
                             text = mvInfo.title,
                             color = Color.White,
@@ -483,55 +455,20 @@ private fun MvFullscreenVideoContent(
                             )
                         }
                     }
-                    if (onOpenMvFeed != null && !isLandscape) {
-                        Row(
-                            modifier = Modifier
-                                .clip(Capsule())
-                                .background(Color.White.copy(alpha = 0.18f))
-                                .clickable(onClick = onOpenMvFeed)
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            SfIcon("play.rectangle.fill", null, size = 12.dp, tint = Color.White)
-                            Text(
-                                text = stringResource(R.string.mv_feed_short_label),
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    }
-                    if (activeStream != null) {
-                        Box(
-                            modifier = Modifier
-                                .clip(Capsule())
-                                .background(Color.White.copy(alpha = 0.2f))
-                                .clickable(enabled = mvInfo.streams.size > 1, onClick = onCycleQuality)
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                        ) {
-                            Text(
-                                text = activeStream.label,
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
                 }
 
                 // Center Play / Pause or Buffering Indicator
                 Box(modifier = Modifier.align(Alignment.Center)) {
                     if (isBuffering) {
                         CircularProgressIndicator(
-                            color = accentColor,
-                            strokeWidth = 2.8.dp,
-                            modifier = Modifier.size(40.dp),
+                            color = Color.White,
+                            strokeWidth = 2.6.dp,
+                            modifier = Modifier.size(if (isFullscreen) 40.dp else 32.dp),
                         )
                     } else {
                         Box(
                             modifier = Modifier
-                                .size(60.dp)
+                                .size(if (isFullscreen) 58.dp else 46.dp)
                                 .clip(CircleShape)
                                 .background(Color.Black.copy(alpha = 0.45f))
                                 .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
@@ -541,26 +478,29 @@ private fun MvFullscreenVideoContent(
                             SfIcon(
                                 systemName = if (isVideoPlaying) "pause.fill" else "play.fill",
                                 contentDescription = null,
-                                size = 26.dp,
+                                size = if (isFullscreen) 24.dp else 20.dp,
                                 tint = Color.White,
                             )
                         }
                     }
                 }
 
-                // Bottom Controls Bar (isolated progress bar so parent doesn't recompose on ticks)
+                // Isolated bottom scrubber + Fullscreen / Portrait mode toggle
                 MvOverlayProgressBar(
                     exoPlayer = exoPlayer,
                     fallbackDurationMs = mvInfo.durationMs,
                     isVideoPlaying = isVideoPlaying,
-                    isLandscape = isLandscape,
-                    accentColor = accentColor,
-                    onToggleOrientation = onToggleOrientation,
+                    isFullscreen = isFullscreen,
+                    onEnterFullscreen = onEnterFullscreen,
+                    onExitToPortrait = onExitToPortrait,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .windowInsetsPadding(safeInsets)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .then(if (isFullscreen) Modifier.windowInsetsPadding(safeInsets) else Modifier)
+                        .padding(
+                            horizontal = if (isFullscreen) 18.dp else 10.dp,
+                            vertical = if (isFullscreen) 12.dp else 6.dp,
+                        ),
                 )
             }
         }
@@ -573,9 +513,9 @@ private fun MvOverlayProgressBar(
     exoPlayer: ExoPlayer,
     fallbackDurationMs: Long,
     isVideoPlaying: Boolean,
-    isLandscape: Boolean,
-    accentColor: Color,
-    onToggleOrientation: () -> Unit,
+    isFullscreen: Boolean,
+    onEnterFullscreen: () -> Unit,
+    onExitToPortrait: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var currentPositionMs by remember(exoPlayer) { mutableLongStateOf(0L) }
@@ -612,12 +552,12 @@ private fun MvOverlayProgressBar(
             valueRange = 0f..maxDuration.toFloat(),
             colors = SliderDefaults.colors(
                 thumbColor = Color.White,
-                activeTrackColor = accentColor,
+                activeTrackColor = Color.White,
                 inactiveTrackColor = Color.White.copy(alpha = 0.28f),
             ),
-            modifier = Modifier.fillMaxWidth().height(28.dp),
+            modifier = Modifier.fillMaxWidth().height(if (isFullscreen) 26.dp else 22.dp),
         )
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(2.dp))
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -626,55 +566,56 @@ private fun MvOverlayProgressBar(
             Text(
                 text = "${makeTimeString(shownPosition)} / ${makeTimeString(totalDurationMs)}",
                 color = Color.White.copy(alpha = 0.85f),
-                fontSize = 12.sp,
+                fontSize = 11.sp,
             )
             Row(
-                modifier = Modifier
-                    .clip(Capsule())
-                    .background(Color.White.copy(alpha = 0.2f))
-                    .clickable(onClick = onToggleOrientation)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                SfIcon(
-                    systemName = "rectangle.landscape.rotate",
-                    contentDescription = null,
-                    size = 14.dp,
-                    tint = Color.White,
-                )
-                Text(
-                    text = stringResource(if (isLandscape) R.string.mv_feed_portrait else R.string.mv_feed_landscape),
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                if (!isFullscreen) {
+                    MvModeChip(
+                        systemName = "arrow.up.left.and.arrow.down.right",
+                        label = stringResource(R.string.player_mv_fullscreen),
+                        onClick = onEnterFullscreen,
+                    )
+                } else {
+                    MvModeChip(
+                        systemName = "rectangle.portrait",
+                        label = stringResource(R.string.mv_feed_portrait),
+                        onClick = onExitToPortrait,
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun MvCircleIconButton(
+private fun MvModeChip(
     systemName: String,
-    contentDescription: String?,
+    label: String,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    Box(
-        modifier = modifier
-            .size(34.dp)
-            .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.45f))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
+    Row(
+        modifier = Modifier
+            .clip(Capsule())
+            .background(Color.White.copy(alpha = 0.2f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         SfIcon(
             systemName = systemName,
-            contentDescription = contentDescription,
-            size = 15.dp,
+            contentDescription = null,
+            size = 12.dp,
             tint = Color.White,
-            weight = FontWeight.SemiBold,
+        )
+        Text(
+            text = label,
+            color = Color.White,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
         )
     }
 }
@@ -689,12 +630,12 @@ private fun MvOverlayPillButton(
             .clip(Capsule())
             .background(Color.White.copy(alpha = 0.18f))
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 6.dp),
     ) {
         Text(
             text = text,
             color = Color.White,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
         )
     }
