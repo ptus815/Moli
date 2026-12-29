@@ -321,6 +321,7 @@ private fun MiniPlayerContent(
                     artwork = artwork,
                     showArtworkPlaceholder = !firstArtworkReady || mediaMetadata == null,
                     error = error,
+                    isPlaying = isPlaying,
                     modifier = Modifier.padding(horizontal = 2.dp),
                 )
             }
@@ -409,6 +410,7 @@ private fun MiniMediaInfo(
     artwork: Pair<String, Painter>?,
     showArtworkPlaceholder: Boolean,
     error: PlaybackException?,
+    isPlaying: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val sheet = LocalPlayerSheet.current
@@ -459,19 +461,24 @@ private fun MiniMediaInfo(
             }
         }
 
-        MiniPlayerTitles(
-            metadata = mediaMetadata,
-            restoring = restoring,
-            titleStyle = LocalTextStyle.current.copy(
-                fontSize = 13.sp,
-                letterSpacing = 0.sp,
-                fontWeight = FontWeight.SemiBold,
-            ),
-            artistStyle = LocalTextStyle.current.copy(fontSize = 11.sp),
-            marqueeEnabled = marqueeEnabled,
-            color = MaterialTheme.colorScheme.onSurface,
+        MiniTitleAndLyricSlot(
+            mediaMetadata = mediaMetadata,
+            isPlaying = isPlaying,
             modifier = Modifier.weight(1f).padding(start = 4.dp, end = 6.dp),
-        )
+        ) {
+            MiniPlayerTitles(
+                metadata = mediaMetadata,
+                restoring = restoring,
+                titleStyle = LocalTextStyle.current.copy(
+                    fontSize = 13.sp,
+                    letterSpacing = 0.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                artistStyle = LocalTextStyle.current.copy(fontSize = 11.sp),
+                marqueeEnabled = marqueeEnabled,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
     }
 }
 

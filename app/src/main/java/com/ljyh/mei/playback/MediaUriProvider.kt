@@ -92,6 +92,7 @@ class MediaUriProvider @Inject constructor(
     )
 
     private val urlCache = ConcurrentHashMap<String, CachedUrl>()
+    private val originUnavailableCache = ConcurrentHashMap<String, Long>()
     private val availableQualityCache = ConcurrentHashMap<String, AvailableQualities>()
     private val resolvedSources = ConcurrentHashMap<String, ResolvedMediaSource>()
     private val trackMetadata = ConcurrentHashMap<TrackRef, Track>()
@@ -270,9 +271,20 @@ class MediaUriProvider @Inject constructor(
         val capability = owner as? PlaybackCapability ?: throw SourceException(SourceErrorCode.UNSUPPORTED)
         if (SourceCapability.PLAYBACK !in owner.capabilities) throw SourceException(SourceErrorCode.UNSUPPORTED)
         val account = (owner as? AccountRevisionCapability)?.accountRevision?.firstOrNull()
+        val unavailKey = "$mediaId:${account.orEmpty()}"
+        if (!forDownload) {
+            val blockedUntil = originUnavailableCache[unavailKey]
+            if (blockedUntil != null) {
+                if (blockedUntil > System.currentTimeMillis()) {
+                    throw SourceException(SourceErrorCode.UNAVAILABLE, "Origin track recently unavailable")
+                }
+                originUnavailableCache.remove(unavailKey, blockedUntil)
+            }
+        }
         val requestedQuality = normalizePlaybackQuality(quality)
         val fallbacks = playbackQualityFallbacks(requestedQuality, allowDolby = forDownload || allowDolby)
         val cacheRequestedKey = fallbacks.firstOrNull() ?: requestedQuality
+        val internalCascadeOwner = ref.providerId == ProviderIds.NETEASE
         for (attemptedQuality in fallbacks) {
             val cacheKey = "$mediaId:$attemptedQuality"
             val cached = urlCache[cacheKey]
@@ -290,7 +302,11 @@ class MediaUriProvider @Inject constructor(
             catch (cancelled: CancellationException) { throw cancelled }
             catch (error: SourceRuntimeUnavailableException) { throw error }
             catch (error: SourceException) {
-                if (error.code == SourceErrorCode.UNAVAILABLE) continue else throw error
+                if (error.code == SourceErrorCode.UNAVAILABLE) {
+                    // NetEase script already cascades down all lower qualities internally; avoid O(N^2) retries.
+                    if (internalCascadeOwner && !forDownload) break
+                    continue
+                } else throw error
             }
             ensureOwner(owner, account)
             val entry = resource.toCachedUrl(ref, owner, account, attemptedQuality) ?: continue
@@ -300,6 +316,7 @@ class MediaUriProvider @Inject constructor(
                 if (!forDownload && entry.isRejectedSource(mediaId)) {
                     throw SourceException(SourceErrorCode.UNAVAILABLE)
                 }
+                originUnavailableCache.remove(unavailKey)
                 if (resource.cachePolicy == CachePolicy.ALLOW) {
                     urlCache["$mediaId:$cacheRequestedKey"] = entry
                     urlCache[cacheKey] = entry
@@ -307,6 +324,9 @@ class MediaUriProvider @Inject constructor(
                 }
                 entry.resource
             }
+        }
+        if (!forDownload) {
+            originUnavailableCache[unavailKey] = System.currentTimeMillis() + ORIGIN_UNAVAILABLE_CACHE_TTL_MS
         }
         throw SourceException(SourceErrorCode.UNAVAILABLE, "No playable full source is available")
     }
@@ -325,6 +345,18 @@ class MediaUriProvider @Inject constructor(
     /** Download availability depends on the account's full sources, regardless of local playback. */
     suspend fun getAvailableDownloadQualities(mediaId: String): List<MusicQuality> =
         getAvailableQualities(mediaId, supportDolby = true, forDownload = true)
+
+    private suspend fun collectOriginalTrackFallbackQualities(ref: TrackRef, supportDolby: Boolean): List<MusicQuality> {
+        val providers = router.registry.playable()
+            .filterIsInstance<OriginalTrackPlaybackCapability>()
+            .filter { it.originalTrackPlaybackOnly && it.supportsOriginalTrack(ref) }
+        if (providers.isEmpty()) return emptyList()
+        return providers.flatMap { provider ->
+            runCatching { provider.availableOriginalTrackQualities(ref) }.getOrDefault(emptyList())
+        }.mapNotNull { value ->
+            MusicQuality.entries.firstOrNull { it.text == normalizePlaybackQuality(value) }
+        }.distinct().filter { supportDolby || it != MusicQuality.DOLBY }
+    }
 
     private suspend fun getAvailableQualities(
         mediaId: String,
@@ -345,18 +377,39 @@ class MediaUriProvider @Inject constructor(
             availableQualityCache.remove(availabilityKey, cached)
         }
 
-        val knownSource = resolvedMediaSource(mediaId).takeUnless { forDownload }
-            ?.takeIf { it.resolution.suppliesOriginalTrack(ref) && it.resolution?.instanceId == owner.instanceId }
+        val currentSource = resolvedMediaSource(mediaId).takeUnless { forDownload }
             ?.takeIf { it.sourceIdentity != null && !sourceIsRejected(mediaId, it.sourceIdentity) }
+        val knownSource = currentSource?.takeIf { it.resolution.suppliesSelectableQuality(ref) }
         val knownQuality = MusicQuality.entries.firstOrNull { it.text == knownSource?.actualQuality }
             ?.takeIf { supportDolby || it != MusicQuality.DOLBY }
+
+        // Fast path: when currently played by an LX/playback-only source or origin is known unavailable,
+        // return LX declared qualities immediately without blocking on useless origin HTTP probes.
+        val lxQualities = if (!forDownload) collectOriginalTrackFallbackQualities(ref, supportDolby) else emptyList()
+        val servedByFallback = currentSource?.resolution?.let {
+            it.suppliesSelectableQuality(ref) && it.actualAudioProviderId != ref.providerId
+        } == true
+        val originRecentlyUnavailable = !forDownload &&
+            (originUnavailableCache["$mediaId:${account.orEmpty()}"] ?: 0L) > System.currentTimeMillis()
+        if (!forDownload && lxQualities.isNotEmpty() && (servedByFallback || originRecentlyUnavailable)) {
+            val fastAvailable = (lxQualities + listOfNotNull(knownQuality)).distinct().sortedBy { it.ordinal }
+            return synchronized(qualityStateLock) {
+                if (availabilityStateVersion(forDownload) != stateVersion) return@synchronized emptyList()
+                availableQualityCache[availabilityKey] = AvailableQualities(
+                    qualities = fastAvailable,
+                    expiresAtMs = System.currentTimeMillis() + AVAILABLE_QUALITY_CACHE_TTL_MS,
+                )
+                fastAvailable
+            }
+        }
+
         val candidates = try {
             router.availableQualities(ref).mapNotNull { value ->
                 MusicQuality.entries.firstOrNull { it.text == normalizePlaybackQuality(value) }
             }
-        } catch (cancelled: CancellationException) { throw cancelled
-        } catch (error: SourceRuntimeUnavailableException) { throw error
-        } catch (_: Exception) { emptyList() }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (error: SourceRuntimeUnavailableException) { throw error }
+        catch (_: Exception) { emptyList() }
             .distinct().filter { supportDolby || it != MusicQuality.DOLBY }
         ensureOwner(owner, account)
 
@@ -368,7 +421,7 @@ class MediaUriProvider @Inject constructor(
                 }
             }.awaitAll().filterNotNull().filter { supportDolby || it != MusicQuality.DOLBY }
         }
-        val available = (verified + listOfNotNull(knownQuality)).distinct().sortedBy { it.ordinal }
+        val available = (verified + lxQualities + listOfNotNull(knownQuality)).distinct().sortedBy { it.ordinal }
         return synchronized(qualityStateLock) {
             if (availabilityStateVersion(forDownload) != stateVersion) return@synchronized emptyList()
             availableQualityCache[availabilityKey] = AvailableQualities(
@@ -395,11 +448,13 @@ class MediaUriProvider @Inject constructor(
     /** Explicit quality changes may retry a source previously rejected by the decoder. */
     fun resetRejectedSources() = synchronized(qualityStateLock) {
         qualityStateVersion.incrementAndGet()
-        rejectedSources.keys.forEach(::invalidate)
-        rejectedSources.clear()
-        availableQualityCache.keys
-            .filterNot { it.startsWith("download:") }
-            .forEach(availableQualityCache::remove)
+        if (rejectedSources.isNotEmpty()) {
+            rejectedSources.keys.forEach(::invalidate)
+            rejectedSources.clear()
+            availableQualityCache.keys
+                .filterNot { it.startsWith("download:") }
+                .forEach(availableQualityCache::remove)
+        }
     }
 
     /** Account changes must not reuse entitlement, URL, or decoder state from the previous account. */
@@ -407,6 +462,7 @@ class MediaUriProvider @Inject constructor(
         qualityStateVersion.incrementAndGet()
         accountStateVersion.incrementAndGet()
         urlCache.clear()
+        originUnavailableCache.clear()
         availableQualityCache.clear()
         rejectedSources.clear()
         resolvedSources.clear()
@@ -583,6 +639,7 @@ class MediaUriProvider @Inject constructor(
 
     private companion object {
         const val DEFAULT_URL_CACHE_TTL_MS = 5 * 60 * 1_000L
+        const val ORIGIN_UNAVAILABLE_CACHE_TTL_MS = 3 * 60 * 1_000L
         const val AVAILABLE_QUALITY_CACHE_TTL_MS = 60 * 1_000L
         const val QUALITY_PROBE_CONCURRENCY = 3
     }

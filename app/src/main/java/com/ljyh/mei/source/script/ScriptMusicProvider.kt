@@ -12,6 +12,7 @@ import java.security.MessageDigest
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -844,6 +845,15 @@ internal class ScriptMusicProvider(
     // per provider revision to recover the actual platforms and supported quality ladders.
     private val lxCapabilitiesLock = Mutex()
     private var lxCapabilities: Map<String, Set<String>>? = null
+    @Volatile private var cachedCompatibilityScript: String? = null
+    private data class CachedLxAudio(val expiresAtMs: Long, val resource: AudioResource, val contentId: String)
+    private val lxCacheLock = Any()
+    private val lxResolvedCache = object : LinkedHashMap<String, CachedLxAudio>(48, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedLxAudio>?): Boolean = size > 48
+    }
+    private val lxWinningPlatform = object : LinkedHashMap<String, String>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > 64
+    }
 
     private suspend fun lxPlaybackQualities(): Map<String, Set<String>> = lxCapabilitiesLock.withLock {
         lxCapabilities ?: compatibilityCall("inspect", JsonObject()).asJsonObject.getAsJsonObject("qualities")
@@ -855,6 +865,25 @@ internal class ScriptMusicProvider(
         ProviderIds.NETEASE -> ref.trackId.toLongOrNull()?.let { it > 0 } == true
         "qqmusic" -> ref.trackId.length <= 80 && ref.trackId.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }
         else -> false
+    }
+
+    override suspend fun availableOriginalTrackQualities(ref: TrackRef): List<String> = validated {
+        if (!supportsOriginalTrack(ref)) return@validated emptyList()
+        val capabilities = lxPlaybackQualities()
+        val allTiers = capabilities.values.flatten().toSet()
+        buildList {
+            if ("128k" in allTiers) add("standard")
+            if ("320k" in allTiers) add("exhigh")
+            if ("flac" in allTiers) add("lossless")
+            if ("flac24bit" in allTiers || "hires" in allTiers) add("hires")
+        }
+    }
+
+    private fun mapLxQualityToWire(lxQuality: String): String = when (lxQuality) {
+        "flac24bit", "hires" -> "hires"
+        "flac" -> "lossless"
+        "320k" -> "exhigh"
+        else -> "standard"
     }
 
     override suspend fun resolveOriginalTrack(
@@ -869,56 +898,106 @@ internal class ScriptMusicProvider(
             "lossless", "flac" -> listOf("flac", "320k", "128k")
             else -> listOf("flac24bit", "flac", "320k", "128k")
         }
+        val trackKey = "${track.ref.providerId}:${track.ref.trackId}"
+        val cacheKey = "$trackKey:${levels.first()}"
+        val now = System.currentTimeMillis()
+        val cached = synchronized(lxCacheLock) {
+            lxResolvedCache[cacheKey]?.takeIf { it.expiresAtMs > now }
+        }
+        if (cached != null && acceptsResource(cached.resource)) {
+            return@validated registerAudio(cached.resource, cached.contentId)
+        }
+
         val capabilities = lxPlaybackQualities()
         val origin = if (track.ref.providerId == ProviderIds.NETEASE) "wy" else "tx"
+        val rememberedPlatform = synchronized(lxCacheLock) { lxWinningPlatform[trackKey] }
+        val orderedPlatforms = buildList {
+            if (rememberedPlatform != null && rememberedPlatform in capabilities) add(rememberedPlatform)
+            if (origin in capabilities && origin !in this) add(origin)
+            capabilities.keys.forEach { if (it !in this) add(it) }
+        }
         val attemptedUrls = mutableSetOf<String>()
         var failure: SourceException? = null
-        for (platform in capabilities.keys.sortedBy { it != origin }) {
-            val qualities = levels.filter { it in capabilities.getValue(platform) }
-            if (qualities.isEmpty()) continue
-            val candidates = try {
-                LxPlaybackCatalog.candidates(track, platform)
+
+        suspend fun tryResolve(platform: String, candidate: JsonObject, quality: String): AudioResource? {
+            if (platform == "kg" && candidate.getAsJsonObject("_types")?.has(quality) != true) return null
+            return try {
+                val result = compatibilityCall("playback.resolve", JsonObject().apply {
+                    addProperty("platform", platform)
+                    addProperty("quality", quality)
+                    add("musicInfo", candidate)
+                })
+                val uri = result.takeIf { it.isJsonObject }?.asJsonObject?.get("uri")?.asString?.trim() ?: return null
+                val url = uri.takeIf { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
+                    ?: return null
+                if (!attemptedUrls.add(url)) return null
+                network.validateCandidateUrl(url)
+                val mappedQuality = mapLxQualityToWire(quality)
+                val contentId = "lx:$platform:$quality:${url.substringBefore('?')}"
+                val resource = AudioResource(
+                    uri = url,
+                    quality = mappedQuality,
+                    headers = mapOf("User-Agent" to LX_AUDIO_USER_AGENT),
+                    contentId = contentId,
+                    cachePolicy = CachePolicy.NO_STORE,
+                )
+                if (!acceptsResource(resource)) return null
+                synchronized(lxCacheLock) {
+                    lxWinningPlatform[trackKey] = platform
+                    lxResolvedCache[cacheKey] = CachedLxAudio(System.currentTimeMillis() + 8 * 60_000L, resource, contentId)
+                    lxResolvedCache["$trackKey:$quality"] = CachedLxAudio(System.currentTimeMillis() + 8 * 60_000L, resource, contentId)
+                }
+                registerAudio(resource, contentId)
+            } catch (error: SourceRuntimeUnavailableException) {
+                throw error
             } catch (error: SourceException) {
-                if (failure == null) failure = error
-                continue
+                failure = ScriptNetworkPolicy.preferredCompatibilityFailure(failure, error)
+                null
             }
-            for (candidate in candidates) {
-                for (quality in qualities) {
-                    if (platform == "kg" && candidate.getAsJsonObject("_types")?.has(quality) != true) continue
-                    try {
-                        val result = compatibilityCall("playback.resolve", JsonObject().apply {
-                            addProperty("platform", platform)
-                            addProperty("quality", quality)
-                            add("musicInfo", candidate)
-                        })
-                        val uri = result.takeIf { it.isJsonObject }?.asJsonObject?.get("uri")?.asString?.trim() ?: continue
-                        val url = uri.takeIf { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
-                            ?: continue
-                        if (!attemptedUrls.add(url)) continue
-                        network.validateCandidateUrl(url)
-                        val info = probeCompatibilityAudio(url, network, ::ensureCurrent)
-                        val resource = if (info != null) {
-                            if (!info.matchesRelaxed(track.durationMs)) continue
-                            AudioResource(
-                                uri = url,
-                                quality = info.quality,
-                                headers = mapOf("User-Agent" to LX_AUDIO_USER_AGENT),
-                                contentLength = info.length,
-                                contentId = info.contentId,
-                                mimeType = info.format.sampleMimeType,
-                                cachePolicy = CachePolicy.NO_STORE,
-                            )
-                        } else {
-                            verifyCompatibilityAudioStream(url, network, quality, ::ensureCurrent) ?: continue
+        }
+
+        // Fast path: try the primary/remembered platform at the exact requested quality first (0ms catalog for wy).
+        val firstPlatform = orderedPlatforms.firstOrNull()
+        val firstCandidates = if (firstPlatform != null) {
+            try { LxPlaybackCatalog.candidates(track, firstPlatform) }
+            catch (error: SourceException) {
+                if (failure == null) failure = error
+                emptyList()
+            }
+        } else emptyList()
+        if (firstPlatform != null && firstCandidates.isNotEmpty()) {
+            val firstQualities = levels.filter { it in capabilities.getValue(firstPlatform) }
+            val topQuality = firstQualities.firstOrNull()
+            if (topQuality != null) {
+                for (candidate in firstCandidates) {
+                    tryResolve(firstPlatform, candidate, topQuality)?.let { return@validated it }
+                }
+            }
+        }
+
+        // Fetch remaining fallback platform candidates in parallel so cross-platform lookup doesn't stack timeouts.
+        val otherPlatforms = orderedPlatforms.drop(1).filter { p -> levels.any { it in capabilities.getValue(p) } }
+        val otherCandidatesMap = if (otherPlatforms.isNotEmpty()) {
+            kotlinx.coroutines.coroutineScope {
+                otherPlatforms.map { platform ->
+                    this.async {
+                        platform to try { LxPlaybackCatalog.candidates(track, platform) }
+                        catch (error: SourceException) {
+                            if (failure == null) failure = error
+                            emptyList()
                         }
-                        if (acceptsResource(resource)) {
-                            return@validated registerAudio(resource, info?.contentId)
-                        }
-                    } catch (error: SourceRuntimeUnavailableException) {
-                        throw error
-                    } catch (error: SourceException) {
-                        failure = ScriptNetworkPolicy.preferredCompatibilityFailure(failure, error)
                     }
+                }.map { it.await() }.toMap()
+            }
+        } else emptyMap()
+
+        // Try highest requested quality across all platforms first, then fall down quality tiers.
+        for (quality in levels) {
+            for (platform in orderedPlatforms) {
+                if (quality !in capabilities.getValue(platform)) continue
+                val candidates = if (platform == firstPlatform) firstCandidates else otherCandidatesMap[platform].orEmpty()
+                for (candidate in candidates) {
+                    tryResolve(platform, candidate, quality)?.let { return@validated it }
                 }
             }
         }
@@ -937,7 +1016,10 @@ internal class ScriptMusicProvider(
             val fields = manifest.config.mapTo(hashSetOf()) { it.key }
             val variables = config().filterKeys { it in fields }
             if (format == "lx") parameters.addProperty("scriptName", manifest.name)
-            runtime.invokeCompatibility(File(directory, manifest.entry).readText(), format, operation, parameters, variables,
+            val scriptText = cachedCompatibilityScript ?: File(directory, manifest.entry).readText().also {
+                cachedCompatibilityScript = it
+            }
+            runtime.invokeCompatibility(scriptText, format, operation, parameters, variables,
                 request = { network.deferredRequest(it, check) }, ensureCurrent = check).also { check() }
         }
 

@@ -80,6 +80,7 @@ interface PlaybackCapability {
 interface OriginalTrackPlaybackCapability {
     val originalTrackPlaybackOnly: Boolean get() = true
     fun supportsOriginalTrack(ref: TrackRef): Boolean
+    suspend fun availableOriginalTrackQualities(ref: TrackRef): List<String> = emptyList()
     suspend fun resolveOriginalTrack(
         track: Track,
         requestedQuality: String,

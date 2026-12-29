@@ -22,6 +22,6 @@ internal fun <T> MeiloXPopUpButton(
         onSelected = onSelected,
         label = label,
         enabled = enabled,
-        backdrop = LocalPopUpButtonPageBackdrop.current ?: LocalBlurBackdrop.current,
+        backdrop = LocalBlurBackdrop.current,
     )
 }

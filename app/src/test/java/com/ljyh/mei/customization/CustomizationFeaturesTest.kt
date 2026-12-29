@@ -1,9 +1,10 @@
 package com.ljyh.mei.customization
 
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.ui.graphics.Color
+import androidx.media3.common.Format
 import com.ljyh.mei.constants.ProgressBarStyle
-import com.ljyh.mei.utils.toEnum
+import com.ljyh.mei.playback.suppliesOriginalTrack
+import com.ljyh.mei.playback.suppliesSelectableQuality
+import com.ljyh.mei.source.api.SourceException
 import com.ljyh.mei.source.mv.MvFeedCategory
 import com.ljyh.mei.source.mv.MvSearchCandidate
 import com.ljyh.mei.source.mv.formatMvPlayCount
@@ -14,14 +15,9 @@ import com.ljyh.mei.source.mv.parseNeteaseMvUrl
 import com.ljyh.mei.source.mv.parseNeteaseSongMvId
 import com.ljyh.mei.source.mv.parseQQMvStreams
 import com.ljyh.mei.source.mv.selectBestMvCandidate
-import com.ljyh.mei.ui.theme.ThemeDiyConfig
-import com.ljyh.mei.ui.theme.formatHexColor
-import com.ljyh.mei.ui.theme.parseHexColor
-import io.github.neoruaa.glasmio.core.defaultGlassColors
-import androidx.media3.common.Format
-import com.ljyh.mei.source.api.SourceException
 import com.ljyh.mei.source.script.CompatibilityAudioInfo
 import com.ljyh.mei.source.script.ScriptNetworkPolicy
+import com.ljyh.mei.utils.toEnum
 import java.net.InetAddress
 import okhttp3.Dns
 import org.junit.Assert.assertEquals
@@ -33,51 +29,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CustomizationFeaturesTest {
-
-    @Test
-    fun parseAndFormatHexColor_handlesRgbAndArgb() {
-        assertEquals(Color(0xFFFF3B30), parseHexColor("#FF3B30"))
-        assertEquals(Color(0xFFFF3B30), parseHexColor("ff3b30"))
-        assertEquals(Color(0x8012AB34), parseHexColor("#8012AB34"))
-        assertEquals("#FF3B30", formatHexColor(Color(0xFFFF3B30)))
-        assertEquals("#8012AB34", formatHexColor(Color(0x8012AB34), includeAlpha = true))
-        assertNull(parseHexColor("#12345"))
-        assertNull(parseHexColor("not-a-color"))
-    }
-
-    @Test
-    fun themeDiyConfig_preservesBaseWhenDisabled_andOverridesWhenEnabled() {
-        val baseScheme = darkColorScheme(primary = Color(0xFFFF4245))
-        val baseGlass = defaultGlassColors(isDark = true)
-        val disabled = ThemeDiyConfig(
-            enabled = false,
-            accentColor = Color(0xFF00AAFF),
-            backgroundColor = Color(0xFF102030),
-        )
-        assertEquals(baseScheme, disabled.applyToColorScheme(baseScheme, isDark = true))
-        assertEquals(baseGlass, disabled.applyToGlassColors(baseGlass))
-
-        val enabled = ThemeDiyConfig(
-            enabled = true,
-            accentColor = Color(0xFF00AAFF),
-            backgroundColor = Color(0xFF102030),
-            surfaceColor = Color(0xFF1A2A3A),
-            contentColor = Color(0xFFF0F4F8),
-            secondaryContentColor = Color(0xFFA0B0C0),
-        )
-        val customScheme = enabled.applyToColorScheme(baseScheme, isDark = true)
-        val customGlass = enabled.applyToGlassColors(baseGlass)
-        assertEquals(Color(0xFF00AAFF), customScheme.primary)
-        assertEquals(Color(0xFF102030), customScheme.background)
-        assertEquals(Color(0xFF1A2A3A), customScheme.surface)
-        assertEquals(Color(0xFFF0F4F8), customScheme.onBackground)
-        assertEquals(Color(0xFFA0B0C0), customScheme.onSurfaceVariant)
-        assertEquals(Color(0xFF00AAFF), customGlass.accent)
-        assertEquals(Color(0xFF102030), customGlass.groupedBackground)
-        assertEquals(Color(0xFF1A2A3A), customGlass.elevatedBackground)
-        assertEquals(Color(0xFFF0F4F8), customGlass.content)
-        assertEquals(Color(0xFFA0B0C0), customGlass.secondaryContent)
-    }
 
     @Test
     fun progressBarStyle_removesWaveAndFallsBackSafelyToLinear() {
@@ -224,5 +175,35 @@ class CustomizationFeaturesTest {
         assertTrue(info.matchesRelaxed(205_000L))
         assertFalse(info.matchesRelaxed(150_000L))
         assertFalse(info.matchesRelaxed(0L))
+    }
+
+    @Test
+    fun miniPlayerLyric_tracksActiveCueAndNextBoundary() {
+        val cues = listOf(
+            com.ljyh.mei.ui.component.player.MiniLyricCue(1_000L, 4_000L, "第一句歌词"),
+            com.ljyh.mei.ui.component.player.MiniLyricCue(5_000L, 9_000L, "第二句歌词"),
+        )
+        assertEquals(null to 1_000L, com.ljyh.mei.ui.component.player.findActiveMiniLyric(cues, 500L))
+        assertEquals("第一句歌词" to 4_000L, com.ljyh.mei.ui.component.player.findActiveMiniLyric(cues, 1_500L))
+        assertEquals(null to 5_000L, com.ljyh.mei.ui.component.player.findActiveMiniLyric(cues, 4_200L))
+        assertEquals("第二句歌词" to 9_000L, com.ljyh.mei.ui.component.player.findActiveMiniLyric(cues, 7_000L))
+        assertEquals(null to -1L, com.ljyh.mei.ui.component.player.findActiveMiniLyric(cues, 10_000L))
+    }
+
+    @Test
+    fun lxQualityPolicy_allowsSelectableQualityCheckmarkWithoutBreakingOriginalCheck() {
+        val origin = com.ljyh.mei.source.api.TrackRef("netease", "12345")
+        val lxResolution = com.ljyh.mei.source.api.PlaybackResolution(
+            originTrackRef = origin,
+            resolvedTrackRef = com.ljyh.mei.source.api.TrackRef("lx-source", "netease:12345"),
+            actualAudioProviderId = "lx-source",
+            instanceId = com.ljyh.mei.source.api.ProviderInstanceId("script:lx-source:default"),
+            resource = com.ljyh.mei.source.api.AudioResource("https://cdn.example/song.flac", "lossless"),
+            attempts = emptyList(),
+            alternateVersion = false,
+        )
+        assertFalse(lxResolution.suppliesOriginalTrack(origin))
+        assertTrue(lxResolution.suppliesSelectableQuality(origin))
+        assertFalse(lxResolution.copy(alternateVersion = true).suppliesSelectableQuality(origin))
     }
 }

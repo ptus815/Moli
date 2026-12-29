@@ -429,7 +429,7 @@ internal fun AppleMusicPlayer(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer()
-                    .layerBackdrop(playerContentBackdrop)
+                    .layerBackdrop(playerContentBackdrop, reuseContent = true)
                     .trackBackdropPosition(playerContentBackdrop),
             ) {
 
@@ -823,7 +823,7 @@ internal fun AppleMusicPlayer(
                             this@drawWithContent.drawContent()
                         }
                     }
-                    .layerBackdrop(playerCoverBackdrop)
+                    .layerBackdrop(playerCoverBackdrop, reuseContent = true)
                     .trackBackdropPosition(playerCoverBackdrop),
             ) {
                 PlayerArtworkTransition(

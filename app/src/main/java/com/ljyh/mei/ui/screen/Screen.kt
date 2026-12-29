@@ -30,7 +30,6 @@ sealed class Screen(val route:String) {
     data object AccountListeningRank:Screen("account/listening_rank")
     data object ListeningStats:Screen("account/listening_stats")
     data object LiquidGlassSettings : Screen("setting/appearance/liquid-glass")
-    data object ThemeDiySettings : Screen("setting/appearance/theme-diy")
     data object AppearanceSettings:Screen("setting/appearance")
     data object GeneralSettings:Screen("setting/general")
     data object LocalMcpSettings:Screen("setting/general/local-mcp")

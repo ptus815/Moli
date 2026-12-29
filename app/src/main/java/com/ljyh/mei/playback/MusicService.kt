@@ -1144,12 +1144,43 @@ class MusicService : MediaLibraryService(),
         }
     }
 
+    private var nextTrackPreResolveJob: Job? = null
+    private var lastPreResolvedMediaId: String? = null
+
     private fun updateSandboxKeepWarm() {
         if (!::scriptRuntime.isInitialized) return
         val hasOnlineTrack = player.currentMediaItem?.let { it.metadata?.isLocal != true } == true
         val active = player.playWhenReady && hasOnlineTrack &&
             player.playbackState in setOf(Player.STATE_BUFFERING, Player.STATE_READY)
         scriptRuntime.setPlaybackKeepWarm(active)
+        if (player.playWhenReady && player.playbackState == Player.STATE_READY) {
+            scheduleNextTrackPreResolve()
+        } else {
+            nextTrackPreResolveJob?.cancel()
+            nextTrackPreResolveJob = null
+        }
+    }
+
+    private fun scheduleNextTrackPreResolve() {
+        if (!::mediaUriProvider.isInitialized) return
+        val nextIndex = player.nextPlaybackMediaItemIndex()
+        if (nextIndex !in 0 until player.mediaItemCount || nextIndex == player.currentMediaItemIndex) return
+        val nextItem = player.getMediaItemAt(nextIndex)
+        if (nextItem.metadata?.isLocal == true) return
+        val mediaId = nextItem.mediaId
+        if (mediaId.isBlank() || mediaId == lastPreResolvedMediaId) return
+        nextTrackPreResolveJob?.cancel()
+        nextTrackPreResolveJob = scope.launch(Dispatchers.IO) {
+            delay(1_200L)
+            nextItem.metadata?.let { mediaUriProvider.rememberTrack(it, mediaId) }
+            val quality = context.dataStore.data.firstOrNull()?.get(MusicQualityKey)
+                ?.lowercase(getDefault())
+                ?: MusicQuality.EXHIGH.text
+            runCatching {
+                mediaUriProvider.resolveMediaSource(mediaId, quality, allowDolby = supportsDolby)
+                lastPreResolvedMediaId = mediaId
+            }
+        }
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -2086,7 +2117,7 @@ class MusicService : MediaLibraryService(),
         if (shouldTryLowerPlaybackQuality(error.errorCode)) {
             val mediaId = player.currentMediaItem?.mediaId
             val failedQuality = currentMusicQuality.value.takeIf {
-                currentPlaybackResolution.value.suppliesOriginalTrack(player.currentMetadata?.trackRef)
+                currentPlaybackResolution.value.suppliesSelectableQuality(player.currentMetadata?.trackRef)
             }
             val failedCacheKey = mediaId?.let { mediaUriProvider.resolvedMediaSource(it)?.cacheKey }
             if (mediaId != null && mediaUriProvider.rejectCurrentSource(mediaId)) {

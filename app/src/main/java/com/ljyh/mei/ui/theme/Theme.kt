@@ -64,7 +64,6 @@ fun MusicTheme(
     seedColor: Color,
     isDark: Boolean = isSystemInDarkTheme(),
     dynamicAccent: Boolean = LocalDynamicAccent.current,
-    diyConfig: ThemeDiyConfig = LocalThemeDiyConfig.current,
     content: @Composable () -> Unit,
 ) {
     val savedLetterSpacing by rememberPreference(InterfaceLetterSpacingKey, LocalInterfaceLetterSpacing.current.value)
@@ -82,7 +81,7 @@ fun MusicTheme(
     val onAccent = if (dynamicAccent) ColorExtractionUtils.accentContentColor(accent) else Color.White
     // Material3's ColorScheme uses reference equality and LocalColorScheme is staticCompositionLocalOf;
     // allocating a fresh scheme on recomposition invalidates the entire app subtree.
-    val baseColorScheme = remember(isDark, accent, onAccent) {
+    val colorScheme = remember(isDark, accent, onAccent) {
         if (isDark) {
             darkColorScheme(
                 primary = accent,
@@ -122,9 +121,6 @@ fun MusicTheme(
             )
         }
     }
-    val colorScheme = remember(baseColorScheme, isDark, diyConfig) {
-        diyConfig.applyToColorScheme(baseColorScheme, isDark)
-    }
     val context = LocalContext.current
     val symbolTypeface = remember(context) {
         sfProSymbolTypeface(context)
@@ -146,7 +142,6 @@ fun MusicTheme(
             CompositionLocalProvider(
                 LocalOverscrollFactory provides (LocalPageOverscrollFactory.current ?: MiuixOverscrollFactory),
                 LocalDynamicAccent provides dynamicAccent,
-                LocalThemeDiyConfig provides diyConfig,
                 LocalInterfaceLetterSpacing provides letterSpacing,
                 LocalShimmerProgress provides shimmerProgress,
                 LocalContentColor provides colorScheme.onBackground,

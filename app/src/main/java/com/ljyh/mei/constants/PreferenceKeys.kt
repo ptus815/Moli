@@ -263,10 +263,4 @@ val FlymeStatusBarLyricsEnabledKey = booleanPreferencesKey("lyrics.flymeStatusBa
 val PrivateFmModeKey = stringPreferencesKey("privateFm.mode")
 val PrivateFmSceneKey = stringPreferencesKey("privateFm.scene")
 
-// Theme Color DIY Customization
-val DiyThemeEnabledKey = booleanPreferencesKey("theme.diy.enabled")
-val DiyBackgroundColorKey = longPreferencesKey("theme.diy.backgroundColor")
-val DiySurfaceColorKey = longPreferencesKey("theme.diy.surfaceColor")
-val DiyContentColorKey = longPreferencesKey("theme.diy.contentColor")
-val DiySecondaryContentColorKey = longPreferencesKey("theme.diy.secondaryContentColor")
-val DiyPlayerAccentColorKey = longPreferencesKey("theme.diy.playerAccentColor")
+

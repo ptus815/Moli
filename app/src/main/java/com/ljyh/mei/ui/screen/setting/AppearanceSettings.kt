@@ -185,9 +185,6 @@ fun AppearanceSettings() {
                         if (value == ThemeColorMode.Custom) showColorPicker = true
                     },
                 )
-                SettingsEntry(stringResource(R.string.appearance_theme_diy), "paintbrush.fill") {
-                    Screen.ThemeDiySettings.navigate(navController)
-                }
                 AppearanceToggle(
                     R.string.appearance_colorful_detail_backgrounds,
                     R.string.appearance_colorful_detail_backgrounds_description,

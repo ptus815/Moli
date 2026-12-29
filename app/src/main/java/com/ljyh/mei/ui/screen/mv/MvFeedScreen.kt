@@ -102,7 +102,6 @@ import com.ljyh.mei.source.mv.MvUiState
 import com.ljyh.mei.source.mv.NETEASE_REFERER
 import com.ljyh.mei.source.mv.formatMvPlayCount
 import com.ljyh.mei.ui.local.LocalPlayerConnection
-import com.ljyh.mei.ui.theme.LocalThemeDiyConfig
 import com.ljyh.mei.utils.TimeUtils.makeTimeString
 import io.github.neoruaa.glasmio.icons.SfIcon
 import kotlinx.coroutines.delay
@@ -135,7 +134,6 @@ fun MvFeedOverlay(
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val scope = rememberCoroutineScope()
     val playerConnection = LocalPlayerConnection.current
-    val diyAccent = LocalThemeDiyConfig.current.effectivePlayerAccent ?: Color.White
 
     val items by viewModel.items.collectAsStateWithLifecycle()
     val isLoadingInitial by viewModel.isLoadingInitial.collectAsStateWithLifecycle()
@@ -355,7 +353,7 @@ fun MvFeedOverlay(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     CircularProgressIndicator(
-                        color = diyAccent,
+                        color = Color.White,
                         strokeWidth = 2.6.dp,
                         modifier = Modifier.size(36.dp),
                     )
@@ -416,7 +414,7 @@ fun MvFeedOverlay(
                         isMuted = isMuted,
                         activeStreamLabel = if (isSettled) activeStream?.label else null,
                         canCycleQuality = isSettled && (mvInfo?.streams?.size ?: 0) > 1,
-                        accentColor = diyAccent,
+                        accentColor = Color.White,
                         safeInsets = safeInsets,
                         onTapSurface = {
                             if (isLandscape) {

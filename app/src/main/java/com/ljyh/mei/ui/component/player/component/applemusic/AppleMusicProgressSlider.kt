@@ -136,14 +136,15 @@ internal fun AppleMusicProgressSlider(
     val haptics = LocalHapticFeedback.current
     val pressed = rail.seekEnabled && pointerPressed
 
-    // Pause effect animations immediately during sheet drag/collapse, pause, or backgrounding.
+    // Pause effect animations immediately during sheet drag/collapse, popup/dialog focus, pause, or backgrounding.
     val sheet = LocalPlayerSheet.current
     val lifecycleStarted by rememberLifecycleStarted()
+    val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
     val sheetSettled by remember(sheet) {
         derivedStateOf { sheet == null || (sheet.state.isExpanded && !sheet.isTransitioning) }
     }
     val shouldAnimateEffect = progressBarStyle != ProgressBarStyle.MINIMAL &&
-        isPlaying && lifecycleStarted && sheetSettled && !pressed
+        isPlaying && lifecycleStarted && windowFocused && sheetSettled && !pressed
     val effectClock = remember { ProgressEffectClock() }
     LaunchedEffect(shouldAnimateEffect) {
         if (!shouldAnimateEffect) return@LaunchedEffect
@@ -436,6 +437,9 @@ internal fun AppleMusicProgressSlider(
                     textAlign = TextAlign.End,
                 )
             }
+            val onQualityMenuOpened = remember(playerConnection) { { playerConnection?.refreshAvailableMusicQualities() ?: Unit } }
+            val onQualityPicked = remember(playerConnection) { { q: com.ljyh.mei.constants.MusicQuality -> playerConnection?.changeQuality(q) ?: Unit } }
+            val onLocalPicked = remember(playerConnection) { { playerConnection?.useLocalSource() ?: Unit } }
             PlayerQualityDropdown(
                 quality = musicQuality,
                 mediaId = qualityMediaId,
@@ -443,9 +447,9 @@ internal fun AppleMusicProgressSlider(
                 isLoading = isLoadingQualities,
                 localPlaybackInfo = localPlaybackInfo,
                 isPlayingLocalSource = isPlayingLocalSource,
-                onMenuOpened = { playerConnection?.refreshAvailableMusicQualities() },
-                onQualitySelected = { playerConnection?.changeQuality(it) },
-                onLocalSourceSelected = { playerConnection?.useLocalSource() },
+                onMenuOpened = onQualityMenuOpened,
+                onQualitySelected = onQualityPicked,
+                onLocalSourceSelected = onLocalPicked,
                 onMenuVisibilityChanged = onQualityMenuVisibilityChanged,
                 viewportBounds = viewportBounds,
                 style = textStyle.copy(fontSize = 11.sp),

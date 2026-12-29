@@ -333,7 +333,6 @@ import com.ljyh.mei.ui.navigation.MeiNavigator
 import com.ljyh.mei.ui.navigation.MeiRoute
 import com.ljyh.mei.ui.theme.MusicTheme
 import com.ljyh.mei.ui.theme.LocalAccentSeedColor
-import com.ljyh.mei.ui.theme.ThemeDiyConfig
 import com.ljyh.mei.utils.log.CrashHandler
 import com.ljyh.mei.utils.cache.preloadImage
 import com.ljyh.mei.playback.nextPlaybackMediaItemIndex
@@ -747,43 +746,10 @@ class MainActivity : ComponentActivity() {
                 AppAppearance.Dark -> true
             }
             val defaultAccent = if (effectiveDark) Color(0xFFFF4245) else Color(DefaultAccentColorArgb.toInt())
-            val diyEnabled = navigationPreferences?.get(com.ljyh.mei.constants.DiyThemeEnabledKey) == true
-            val themeDiyConfig = if (!diyEnabled) {
-                ThemeDiyConfig.Disabled
-            } else {
-                val diyAccentRaw = navigationPreferences?.get(AccentColorKey)
-                val diyBgRaw = navigationPreferences?.get(com.ljyh.mei.constants.DiyBackgroundColorKey)
-                val diySurfaceRaw = navigationPreferences?.get(com.ljyh.mei.constants.DiySurfaceColorKey)
-                val diyContentRaw = navigationPreferences?.get(com.ljyh.mei.constants.DiyContentColorKey)
-                val diySecondaryRaw = navigationPreferences?.get(com.ljyh.mei.constants.DiySecondaryContentColorKey)
-                val diyPlayerAccentRaw = navigationPreferences?.get(com.ljyh.mei.constants.DiyPlayerAccentColorKey)
-                remember(
-                    diyAccentRaw, diyBgRaw, diySurfaceRaw, diyContentRaw, diySecondaryRaw, diyPlayerAccentRaw,
-                ) {
-                    ThemeDiyConfig(
-                        enabled = true,
-                        accentColor = diyAccentRaw?.let { Color(it.toInt()) },
-                        backgroundColor = diyBgRaw?.let { Color(it.toInt()) },
-                        surfaceColor = diySurfaceRaw?.let { Color(it.toInt()) },
-                        contentColor = diyContentRaw?.let { Color(it.toInt()) },
-                        secondaryContentColor = diySecondaryRaw?.let { Color(it.toInt()) },
-                        playerAccentColor = diyPlayerAccentRaw?.let { Color(it.toInt()) },
-                    )
-                }
-            }
-            val accentSeedColor = when {
-                themeColorMode == ThemeColorMode.Artwork -> targetThemeColor
-                themeDiyConfig.enabled && themeDiyConfig.accentColor != null -> themeDiyConfig.accentColor
-                themeColorMode == ThemeColorMode.Default -> null
-                else -> navigationPreferences?.get(AccentColorKey)?.let { Color(it.toInt()) }
-            }
-            val effectiveDiyConfig = if (!themeDiyConfig.enabled) {
-                ThemeDiyConfig.Disabled
-            } else {
-                remember(themeDiyConfig, themeColorMode) {
-                    if (themeColorMode == ThemeColorMode.Artwork) themeDiyConfig.copy(accentColor = null)
-                    else themeDiyConfig
-                }
+            val accentSeedColor = when (themeColorMode) {
+                ThemeColorMode.Default -> null
+                ThemeColorMode.Artwork -> targetThemeColor
+                ThemeColorMode.Custom -> navigationPreferences?.get(AccentColorKey)?.let { Color(it.toInt()) }
             }
             val effectiveAccent = accentSeedColor ?: defaultAccent
             val glassAppearance = remember(liquidGlassEnabled, reduceTransparency) {
@@ -801,15 +767,11 @@ class MainActivity : ComponentActivity() {
                 seedColor = effectiveAccent,
                 isDark = effectiveDark,
                 dynamicAccent = dynamicTheme && targetThemeColor != null,
-                diyConfig = effectiveDiyConfig,
             ) {
-                val baseGlassColors = defaultGlassColors(
+                val glassColors = defaultGlassColors(
                     isDark = effectiveDark,
                     accent = MaterialTheme.colorScheme.primary,
                 )
-                val glassColors = remember(baseGlassColors, effectiveDiyConfig) {
-                    effectiveDiyConfig.applyToGlassColors(baseGlassColors)
-                }
                 // The regular page backdrop is a static color, so avoid recording a full-screen
                 // layer just to replay the same pixels for every glass consumer.
                 val glassBackdrop = rememberCanvasBackdrop(glassColors.groupedBackground)

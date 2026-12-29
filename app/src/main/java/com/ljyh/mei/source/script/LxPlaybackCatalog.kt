@@ -15,6 +15,8 @@ import com.ljyh.mei.source.api.TrackRef
 import com.ljyh.mei.source.core.TrackMatcher
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -47,7 +49,7 @@ internal object LxPlaybackCatalog {
         return locks[(key.hashCode() and Int.MAX_VALUE) % locks.size].withLock {
             val cached = synchronized(cache) { cache[key] }
             if (cached != null && System.nanoTime() < cached.expiresAt) return@withLock cached.candidates
-            val rows = withTimeoutOrNull(5_000L) { lookup(track, platform) }
+            val rows = withTimeoutOrNull(3_000L) { lookup(track, platform) }
                 ?: throw SourceException(SourceErrorCode.TIMEOUT)
             synchronized(cache) {
                 val lifetime = TimeUnit.SECONDS.toNanos(if (rows.isEmpty()) 30 else 300)
@@ -94,16 +96,25 @@ internal object LxPlaybackCatalog {
                 val matches = fetch("https://c.musicapp.migu.cn/v1.0/content/search_all.do", "text" to query,
                     "pageNo" to "1", "pageSize" to "5", "isCopyright" to "1", "sort" to "1", "searchSwitch" to "{\"song\":1}")
                     .obj("songResultData").rows("result").take(5)
-                // Migu search omits duration. Read the corresponding catalog record before matching.
-                matches.filter { it.str("name").trim().equals(track.title.trim(), ignoreCase = true) }.mapNotNull { row ->
-                    val copyright = row.str("copyrightId").takeIf(String::isNotBlank) ?: return@mapNotNull null
-                    fetch("https://c.musicapp.migu.cn/MIGUM3.0/v1.0/content/resourceinfo.do", "copyrightId" to copyright,
-                        "resourceType" to "2").rows("resource").firstOrNull {
-                        it.str("copyrightId") == copyright && it.str("contentId") == row.str("contentId")
-                    }?.let { details -> row.apply {
-                        addProperty("length", details.str("length"))
-                        addProperty("songId", details.str("songId"))
-                    } }
+                // Migu search omits duration. Fetch catalog details in parallel instead of serially.
+                kotlinx.coroutines.coroutineScope {
+                    matches.filter { it.str("name").trim().equals(track.title.trim(), ignoreCase = true) }
+                        .map { row ->
+                            this.async {
+                                val copyright = row.str("copyrightId").takeIf(String::isNotBlank) ?: return@async null
+                                runCatching {
+                                    fetch("https://c.musicapp.migu.cn/MIGUM3.0/v1.0/content/resourceinfo.do",
+                                        "copyrightId" to copyright, "resourceType" to "2")
+                                }.getOrNull()?.rows("resource")?.firstOrNull {
+                                    it.str("copyrightId") == copyright && it.str("contentId") == row.str("contentId")
+                                }?.let { details ->
+                                    row.apply {
+                                        addProperty("length", details.str("length"))
+                                        addProperty("songId", details.str("songId"))
+                                    }
+                                }
+                            }
+                        }.awaitAll().filterNotNull()
                 }
             }
             else -> emptyList()

@@ -40,7 +40,7 @@ import com.kyant.capsule.ContinuousRoundedRectangle
 import com.ljyh.mei.R
 import com.ljyh.mei.constants.MusicQuality
 import com.ljyh.mei.playback.LocalPlaybackInfo
-import com.ljyh.mei.playback.suppliesOriginalTrack
+import com.ljyh.mei.playback.suppliesSelectableQuality
 import com.ljyh.mei.source.api.TrackRefCodec
 import com.ljyh.mei.ui.local.LocalPlayerConnection
 import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
@@ -228,7 +228,7 @@ fun PlayerQualityDropdown(
         ) { childBackdrop, close ->
             val resolution = connection?.currentPlaybackResolution?.collectAsStateWithLifecycle()?.value
             val trackRef = remember(mediaId) { mediaId?.let { TrackRefCodec.decode(it) } }
-            val selectOnlineQuality = !isPlayingLocalSource && resolution.suppliesOriginalTrack(trackRef)
+            val selectOnlineQuality = !isPlayingLocalSource && resolution.suppliesSelectableQuality(trackRef)
             localPlaybackInfo?.let { info ->
                 GlasmioMenuItem(
                     title = localPlaybackQualityTitle(info, includeSource = true),

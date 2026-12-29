@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
-import com.ljyh.mei.playback.suppliesOriginalTrack
+import com.ljyh.mei.playback.suppliesSelectableQuality
 import com.ljyh.mei.ui.component.player.OverlayState
 import com.ljyh.mei.ui.component.player.PlayerViewModel
 import com.ljyh.mei.ui.component.player.component.localPlaybackQualityTitle
@@ -295,7 +295,7 @@ fun CommonOverlayHandler(
         val isPlayingLocalSource = playerConnection?.isPlayingLocalSource?.collectAsStateWithLifecycle()?.value ?: false
         val mediaMetadata = playerConnection?.mediaMetadata?.collectAsStateWithLifecycle()?.value
         val resolution = playerConnection?.currentPlaybackResolution?.collectAsStateWithLifecycle()?.value
-        val selectOnlineQuality = !isPlayingLocalSource && resolution.suppliesOriginalTrack(mediaMetadata?.trackRef)
+        val selectOnlineQuality = !isPlayingLocalSource && resolution.suppliesSelectableQuality(mediaMetadata?.trackRef)
         LaunchedEffect(qualityDialogVisible, playerConnection, mediaMetadata?.trackRef) {
             if (qualityDialogVisible) playerConnection?.refreshAvailableMusicQualities()
         }

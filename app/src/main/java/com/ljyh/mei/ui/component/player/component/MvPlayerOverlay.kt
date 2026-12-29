@@ -84,7 +84,6 @@ import com.ljyh.mei.R
 import com.ljyh.mei.source.mv.MV_USER_AGENT
 import com.ljyh.mei.source.mv.MvInfo
 import com.ljyh.mei.source.mv.MvUiState
-import com.ljyh.mei.ui.theme.LocalThemeDiyConfig
 import com.ljyh.mei.utils.TimeUtils.makeTimeString
 import io.github.neoruaa.glasmio.icons.SfIcon
 import kotlinx.coroutines.delay
@@ -140,7 +139,6 @@ fun MvFullscreenPlayerOverlay(
     val view = LocalView.current
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val diyAccent = LocalThemeDiyConfig.current.effectivePlayerAccent ?: Color.White
 
     // Default portrait; 1-tap toggle switches cleanly to landscape and restores on close.
     var preferLandscape by remember { mutableStateOf(false) }
@@ -285,7 +283,7 @@ fun MvFullscreenPlayerOverlay(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     CircularProgressIndicator(
-                        color = diyAccent,
+                        color = Color.White,
                         strokeWidth = 2.5.dp,
                         modifier = Modifier.size(34.dp),
                     )
@@ -372,7 +370,7 @@ fun MvFullscreenPlayerOverlay(
                         onClose = {
                             if (preferLandscape) preferLandscape = false else onDismiss()
                         },
-                        accentColor = diyAccent,
+                        accentColor = Color.White,
                     )
                 }
             }

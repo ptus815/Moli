@@ -334,8 +334,26 @@
             if (typeof input === "string") input = parseJson(input);
             inspect = input.operation === "inspect";
             entropy = base64Bytes(input.entropy);
+            entropyOffset = 0;
             delete input.entropy;
             Promise.resolve().then(() => globalThis.__meiloxFormat(input)).then(
+                value => { if (!result) result = {result: value ?? null}; }, fail
+            );
+        },
+        startNext(input) {
+            if (!started || typeof globalThis.__meiloxFormatNext !== "function") throw failure("PLUGIN");
+            if (typeof input === "string") input = parseJson(input);
+            requests.clear();
+            timers.clear();
+            cancelled.length = 0;
+            requestCount = 0;
+            lastTurn = undefined;
+            inspect = false;
+            result = undefined;
+            entropy = base64Bytes(input.entropy);
+            entropyOffset = 0;
+            delete input.entropy;
+            Promise.resolve().then(() => globalThis.__meiloxFormatNext(input)).then(
                 value => { if (!result) result = {result: value ?? null}; }, fail
             );
         },

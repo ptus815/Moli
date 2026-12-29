@@ -70,6 +70,22 @@ class ScriptRuntime @Inject constructor(@ApplicationContext private val context:
     private val musicFreeRuntime by lazy {
         compatibilityRuntime + compatibilityAsset("musicfree-modules.js") + compatibilityAsset("musicfree.js")
     }
+    private class WarmLxSession(
+        val key: String,
+        val sandbox: QuickJsSandbox,
+        val retired: Deferred<Unit>,
+        val isolate: QuickJsSandbox.QuickJsIsolate,
+        val terminated: CompletableDeferred<Unit>,
+        val memoryLimited: java.util.concurrent.atomic.AtomicBoolean,
+    ) {
+        var turnId: Int = 0
+        fun isUsable(expectedKey: String, expectedSandbox: QuickJsSandbox): Boolean =
+            key == expectedKey && sandbox === expectedSandbox && !sandbox.isClosed &&
+                !retired.isCompleted && !terminated.isCompleted && !memoryLimited.get()
+        fun closeQuietly() { runCatching { isolate.close() } }
+    }
+    private val warmLxMutex = Mutex()
+    private var warmLx: WarmLxSession? = null
 
     init {
         sandboxScope.launch {
@@ -453,6 +469,92 @@ class ScriptRuntime @Inject constructor(@ApplicationContext private val context:
                         isClosed = { it.isClosed },
                     ) { sandbox, lease ->
                         val job = currentCoroutineContext()[Job]
+                        if (format == "lx" && !inspection) {
+                            val sessionKey = java.security.MessageDigest.getInstance("SHA-256").apply {
+                                update(script.toByteArray(Charsets.UTF_8))
+                                update(Gson().toJson(configuration).toByteArray(Charsets.UTF_8))
+                                update(resultLimit.toString().toByteArray(Charsets.UTF_8))
+                            }.digest().joinToString("") { "%02x".format(it) }
+                            return@withSandbox warmLxMutex.withLock {
+                                val existing = warmLx?.takeIf { it.isUsable(sessionKey, sandbox) }
+                                val isWarmHit = existing != null
+                                val session = existing ?: run {
+                                    warmLx?.closeQuietly()
+                                    warmLx = null
+                                    phase = ScriptRuntimePhase.INITIALIZATION
+                                    val settings = QuickJsIsolateParameters().apply {
+                                        maxHeapSizeBytes = MAX_HEAP_BYTES
+                                        maxStackSizeBytes = MAX_STACK_BYTES
+                                        maxEvaluationReturnSizeBytes = resultLimit
+                                    }
+                                    val sessionTerminated = CompletableDeferred<Unit>()
+                                    val sessionMemLimited = java.util.concurrent.atomic.AtomicBoolean(false)
+                                    val isolate = sandbox.createIsolate(settings)
+                                    isolate.addOnTerminatedCallback(java.util.concurrent.Executor { it.run() }) {
+                                        if (it.status == QuickJsTerminationInfo.STATUS_MEMORY_LIMIT_EXCEEDED) sessionMemLimited.set(true)
+                                        sessionTerminated.complete(Unit)
+                                        if (it.status == QuickJsTerminationInfo.STATUS_SANDBOX_DEAD) sandboxes.invalidate(lease)
+                                    }
+                                    WarmLxSession(sessionKey, sandbox, lease.retired, isolate, sessionTerminated, sessionMemLimited).also { created ->
+                                        lease.retired.invokeOnCompletion { created.closeQuietly() }
+                                    }
+                                }
+                                val guard = {
+                                    job?.ensureActive()
+                                    ensureCurrent()
+                                    if (session.terminated.isCompleted || lease.retired.isCompleted == true) {
+                                        if (session.memoryLimited.get()) memoryLimited.set(true)
+                                        throw SourceRuntimeUnavailableException(outcomeUnknown = requestSent)
+                                    }
+                                }
+                                suspend fun evaluate(code: String): String {
+                                    guard()
+                                    return withTimeout(3_000) { session.isolate.evaluateJavaScriptAsync(code).await() }.also { guard() }
+                                }
+                                suspend fun turn(expression: String): String {
+                                    val call = "globalThis.__meiloxCompat.turn(${++session.turnId}"
+                                    return try {
+                                        evaluate("$call, () => ($expression))")
+                                    } catch (_: QuickJsEvaluationFailedException) {
+                                        evaluate("$call)")
+                                    }
+                                }
+                                try {
+                                    guard()
+                                    if (!isWarmHit) {
+                                        phase = ScriptRuntimePhase.SCRIPT
+                                        evaluate(bootstrap + "\n;'loaded';")
+                                        phase = ScriptRuntimePhase.OPERATION
+                                        turn("globalThis.__meiloxCompat.start(${compatibilityJsonString(input)}), 'started'")
+                                    } else {
+                                        val nextInput = JsonObject().apply {
+                                            addProperty("operation", operation)
+                                            add("params", params)
+                                            addProperty("entropy", input.get("entropy").asString)
+                                        }
+                                        phase = ScriptRuntimePhase.OPERATION
+                                        turn("globalThis.__meiloxCompat.startNext(${compatibilityJsonString(nextInput)}), 'started'")
+                                    }
+                                    phase = ScriptRuntimePhase.RESULT
+                                    val out = pumpCompatibility(lease, session.terminated, ::turn, request, resultLimit) {
+                                        requestSent = true
+                                    }
+                                    if (session.isUsable(sessionKey, sandbox)) {
+                                        warmLx = session
+                                    } else {
+                                        if (warmLx === session) warmLx = null
+                                        session.closeQuietly()
+                                    }
+                                    out
+                                } catch (error: Throwable) {
+                                    if (session.memoryLimited.get()) memoryLimited.set(true)
+                                    if (warmLx === session) warmLx = null
+                                    session.closeQuietly()
+                                    throw error
+                                }
+                            }
+                        }
+
                         val guard = {
                             job?.ensureActive()
                             ensureCurrent()

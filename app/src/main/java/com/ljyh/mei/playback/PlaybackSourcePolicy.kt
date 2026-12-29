@@ -174,6 +174,10 @@ internal fun resolvedPlaybackCacheKeyPrefix(mediaId: String, quality: String? = 
 internal fun PlaybackResolution?.suppliesOriginalTrack(ref: TrackRef?): Boolean =
     this != null && ref != null && originTrackRef == ref && resolvedTrackRef == ref && actualAudioProviderId == ref.providerId
 
+/** Original recording served either by the origin provider or a playback-only compatibility provider (e.g. LX). */
+internal fun PlaybackResolution?.suppliesSelectableQuality(ref: TrackRef?): Boolean =
+    this != null && ref != null && originTrackRef == ref && !alternateVersion
+
 /** Only called for a complete disk cache hit, which needs no expired remote credentials. */
 internal fun cachedPlaybackResolution(mediaId: String, cacheKey: String, uri: String): PlaybackResolution? {
     if (!cacheKey.startsWith("meilox-media-v4:")) return null

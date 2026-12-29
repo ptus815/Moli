@@ -1378,34 +1378,6 @@
     <string name="widget_shortcut_permission_required">请允许 MeiloX 创建桌面快捷方式，然后返回此页。</string>
     <string name="widget_add_unavailable">无法添加，请从桌面的小组件列表中添加。</string>
 
-    <!-- 主题颜色 DIY -->
-    <string name="appearance_theme_diy">主题颜色 DIY</string>
-    <string name="appearance_theme_diy_description">自由定制强调色、背景色、卡片表面和文字配色。</string>
-    <string name="theme_diy_enable">启用主题颜色 DIY</string>
-    <string name="theme_diy_enable_description">将自定义配色方案应用到整个界面。</string>
-    <string name="theme_diy_preview">实时效果预览</string>
-    <string name="theme_diy_presets">精选预设配色</string>
-    <string name="theme_diy_colors">自定义色板</string>
-    <string name="theme_diy_accent_color">主题强调色</string>
-    <string name="theme_diy_background_color">页面背景色</string>
-    <string name="theme_diy_surface_color">卡片/表面颜色</string>
-    <string name="theme_diy_content_color">主要文字颜色</string>
-    <string name="theme_diy_secondary_content_color">次要文字颜色</string>
-    <string name="theme_diy_player_accent_color">播放器点缀色</string>
-    <string name="theme_diy_default_value">默认</string>
-    <string name="theme_diy_hex_input">输入色值 (HEX)</string>
-    <string name="theme_diy_hex_hint">例如 #FF3B30 或 #80FF3B30</string>
-    <string name="theme_diy_hex_invalid">色值格式无效</string>
-    <string name="theme_diy_reset_item">重置</string>
-    <string name="theme_diy_reset_all">恢复全部默认配色</string>
-    <string name="theme_diy_preset_coral">珊瑚红</string>
-    <string name="theme_diy_preset_sakura">樱花粉</string>
-    <string name="theme_diy_preset_aurora">极光青</string>
-    <string name="theme_diy_preset_violet">暮光紫</string>
-    <string name="theme_diy_preset_amber">琥珀金</string>
-    <string name="theme_diy_preset_forest">森系绿</string>
-    <string name="theme_diy_preset_ocean">午夜蓝</string>
-    <string name="theme_diy_preset_paper">暖纸白</string>
 
     <!-- MV 播放 -->
     <string name="player_mv_button">观看 MV</string>

@@ -173,6 +173,20 @@
         return {properties, rawQualities};
     }
 
+    async function resolveWithHandler(lx, handler, qualities, rawQualities, params) {
+        const declared = qualities[params.platform];
+        const candidates = Array.isArray(params.qualities) ? params.qualities : [params.quality];
+        const requestedQuality = candidates.find(quality => Array.isArray(declared) && declared.includes(quality));
+        if (!requestedQuality) return null;
+        const scriptQuality = rawQualities[params.platform]?.[requestedQuality] || requestedQuality;
+        const musicInfo = params.musicInfo && typeof params.musicInfo === "object"
+            ? {id: params.musicInfo.songmid ?? params.musicInfo.songId, ...params.musicInfo}
+            : params.musicInfo;
+        const resolved = await handler.call(lx, {source: params.platform, action: "musicUrl", info: {musicInfo, type: scriptQuality}});
+        const uri = typeof resolved === "string" ? resolved : (resolved && typeof resolved.url === "string" ? resolved.url : null);
+        return typeof uri === "string" && uri.length <= 8192 ? {uri, requestedQuality} : null;
+    }
+
     globalThis.__meiloxFormat = async ({source, operation, params, scriptName}) => {
         const tag = key => (source.match(new RegExp("^\\s*\\*?\\s*@" + key + "\\s+([^\\r\\n]+)", "m"))?.[1] || "").trim().slice(0, 128);
         const info = {name: tag("name") || scriptName || "LX", author: tag("author"), version: tag("version"),
@@ -181,7 +195,12 @@
         let handler;
         let declaredSources;
         let ready;
+        let inspectRequestedNetwork = false;
         const setup = new Promise(resolve => { ready = resolve; });
+        const trackedRequest = (url, options, callback) => {
+            if (operation === "inspect") inspectRequestedNetwork = true;
+            return request(url, options, callback);
+        };
         const lx = Object.freeze({
             env: "mobile", version: "2.0.0", EVENT_NAMES: events, currentScriptInfo: scriptInfo,
             async on(event, callback) {
@@ -195,26 +214,31 @@
                 declaredSources = capabilities(payload?.sources);
                 if (handler) ready(declaredSources);
             },
-            request,
+            request: trackedRequest,
             utils: Object.freeze({buffer, crypto, zlib})
         });
         Object.defineProperty(globalThis, "lx", {value: lx});
         globalThis.window = globalThis;
         // Keeping the script in its own function avoids collisions with host globals and metadata.
         new Function(source).call(globalThis);
+        if (operation === "inspect" && !declaredSources) {
+            setTimeout(() => {
+                if (!declaredSources && handler && inspectRequestedNetwork) {
+                    const fallbackProps = Object.fromEntries(platforms.map(p => [p, [...knownQualities]]));
+                    const fallbackRaw = Object.fromEntries(platforms.map(p => [p, Object.fromEntries(knownQualities.map(q => [q, q]))]));
+                    declaredSources = {properties: fallbackProps, rawQualities: fallbackRaw};
+                    ready(declaredSources);
+                }
+            }, 40);
+        }
         const {properties: qualities, rawQualities} = await setup;
+        globalThis.__meiloxFormatNext = async nextInput => {
+            if (nextInput.operation === "inspect") return {...info, platforms: Object.keys(qualities), qualities};
+            if (nextInput.operation !== "playback.resolve") return null;
+            return resolveWithHandler(lx, handler, qualities, rawQualities, nextInput.params);
+        };
         if (operation === "inspect") return {...info, platforms: Object.keys(qualities), qualities};
         if (operation !== "playback.resolve") return null;
-        const declared = qualities[params.platform];
-        const candidates = Array.isArray(params.qualities) ? params.qualities : [params.quality];
-        const requestedQuality = candidates.find(quality => Array.isArray(declared) && declared.includes(quality));
-        if (!requestedQuality) return null;
-        const scriptQuality = rawQualities[params.platform]?.[requestedQuality] || requestedQuality;
-        const musicInfo = params.musicInfo && typeof params.musicInfo === "object"
-            ? {id: params.musicInfo.songmid ?? params.musicInfo.songId, ...params.musicInfo}
-            : params.musicInfo;
-        const resolved = await handler.call(lx, {source: params.platform, action: "musicUrl", info: {musicInfo, type: scriptQuality}});
-        const uri = typeof resolved === "string" ? resolved : (resolved && typeof resolved.url === "string" ? resolved.url : null);
-        return typeof uri === "string" && uri.length <= 8192 ? {uri, requestedQuality} : null;
+        return resolveWithHandler(lx, handler, qualities, rawQualities, params);
     };
 })();
