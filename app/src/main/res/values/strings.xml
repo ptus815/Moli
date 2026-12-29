@@ -1289,6 +1289,10 @@
     <string name="source_missing">Source removed or unavailable</string>
     <string name="source_reload_config">Reload settings</string>
     <string name="source_import_file">Import from file</string>
+    <string name="source_import_file_subtitle">Supports .js scripts or .zip source packs, enabled immediately</string>
+    <string name="source_zip_import_summary">Imported and enabled %1$d sources from ZIP.</string>
+    <string name="source_zip_import_summary_partial">Imported %1$d sources (%2$d already installed, %3$d skipped).</string>
+    <string name="source_zip_import_all_existing">All %1$d sources in the ZIP are already installed and enabled.</string>
     <string name="source_default_browse">Default browsing source</string>
     <string name="source_default_search">Default search source</string>
     <string name="source_auto_update">Update on startup</string>

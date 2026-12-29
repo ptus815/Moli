@@ -2325,6 +2325,95 @@ class ScriptPluginPolicyTest {
         } finally { release.countDown(); executor.shutdownNow() }
     }
 
+    @Test
+    fun extractZipJsScriptsUnpacksCollectionAndSkipsMetadataAndDistinguishesPackagedPlugin() {
+        val multiZip = java.io.File.createTempFile("lx-pack-", ".zip")
+        val packageZip = java.io.File.createTempFile("meilox-pkg-", ".zip")
+        try {
+            java.util.zip.ZipOutputStream(multiZip.outputStream()).use { zos ->
+                fun put(name: String, content: ByteArray) {
+                    zos.putNextEntry(java.util.zip.ZipEntry(name))
+                    zos.write(content)
+                    zos.closeEntry()
+                }
+                put("nested/source_b.js", "// B".toByteArray(Charsets.UTF_8))
+                put("source_a.js", "\uFEFF// A".toByteArray(Charsets.UTF_8))
+                put("__MACOSX/._source_a.js", "junk".toByteArray(Charsets.UTF_8))
+                put(".hidden.js", "junk".toByteArray(Charsets.UTF_8))
+                put("README.txt", "ignore".toByteArray(Charsets.UTF_8))
+            }
+            val extracted = ScriptPluginManager.extractZipJsScripts(multiZip)
+            assertNotNull(extracted)
+            assertEquals(listOf("source_b" to "// B", "source_a" to "// A"), extracted)
+
+            java.util.zip.ZipOutputStream(packageZip.outputStream()).use { zos ->
+                zos.putNextEntry(java.util.zip.ZipEntry("manifest.json"))
+                zos.write("{}".toByteArray())
+                zos.closeEntry()
+                zos.putNextEntry(java.util.zip.ZipEntry("index.js"))
+                zos.write("// pkg".toByteArray())
+                zos.closeEntry()
+            }
+            assertNull(ScriptPluginManager.extractZipJsScripts(packageZip))
+        } finally {
+            multiZip.delete()
+            packageZip.delete()
+        }
+    }
+
+    @Test
+    fun defaultFallbackOrderPinsMarketAndLocalSourcesToBottomUnlessUserCustomized() {
+        assertTrue(com.ljyh.mei.source.core.SourceSettings().autoFallbackEnabled)
+
+        fun fakeProvider(
+            id: String,
+            builtIn: Boolean = false,
+            lxOnly: Boolean = false,
+        ): com.ljyh.mei.source.api.MusicProvider = object :
+            com.ljyh.mei.source.api.MusicProvider,
+            com.ljyh.mei.source.api.PlaybackCapability,
+            com.ljyh.mei.source.api.OriginalTrackPlaybackCapability {
+            override val id = id
+            override val instanceId = com.ljyh.mei.source.api.ProviderInstanceId(id)
+            override val displayName = id
+            override val version = "1.0"
+            override val isBuiltIn = builtIn
+            override val capabilities = setOf(com.ljyh.mei.source.api.SourceCapability.PLAYBACK)
+            override val status = com.ljyh.mei.source.api.SourceStatus.READY
+            override val originalTrackPlaybackOnly = lxOnly
+            override suspend fun resolve(ref: com.ljyh.mei.source.api.TrackRef, requestedQuality: String): com.ljyh.mei.source.api.AudioResource =
+                error("unused")
+            override fun supportsOriginalTrack(ref: com.ljyh.mei.source.api.TrackRef) = lxOnly
+            override suspend fun resolveOriginalTrack(
+                track: com.ljyh.mei.source.api.Track,
+                requestedQuality: String,
+                acceptsResource: (com.ljyh.mei.source.api.AudioResource) -> Boolean,
+            ): com.ljyh.mei.source.api.AudioResource = error("unused")
+        }
+
+        val local = fakeProvider("local", builtIn = true)
+        val netease = fakeProvider("netease")
+        val qq = fakeProvider("qqmusic")
+        val lx1 = fakeProvider("lx1", lxOnly = true)
+        val lx2 = fakeProvider("lx2", lxOnly = true)
+        val lx3 = fakeProvider("lx3", lxOnly = true)
+
+        val defaultArranged = com.ljyh.mei.source.core.arrangePlayableFallbackOrder(
+            savedOrder = listOf("netease", "local", "lx1"),
+            playableProviders = listOf(local, netease, qq, lx1, lx2),
+            customized = false,
+        )
+        assertEquals(listOf("lx1", "lx2", "netease", "qqmusic", "local"), defaultArranged)
+
+        val manualOrder = listOf("netease", "lx1", "lx2", "qqmusic", "local")
+        val afterManualDrag = com.ljyh.mei.source.core.arrangePlayableFallbackOrder(
+            savedOrder = manualOrder,
+            playableProviders = listOf(local, netease, qq, lx1, lx2, lx3),
+            customized = true,
+        )
+        assertEquals(listOf("netease", "lx1", "lx2", "lx3", "qqmusic", "local"), afterManualDrag)
+    }
+
     private fun rejects(block: () -> Unit) {
         try { block(); fail("Expected permission or manifest rejection") } catch (_: SourceException) { }
     }

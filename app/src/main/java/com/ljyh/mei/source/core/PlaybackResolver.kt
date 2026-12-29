@@ -176,7 +176,7 @@ class PlaybackResolver(
                         hydratedTrack ?: track
                     } else track
 
-                    val racedWinner: PlaybackResolution? = directProviders.chunked(3).firstNotNullOfOrNull { chunk ->
+                    val racedWinner: PlaybackResolution? = directProviders.chunked(4).firstNotNullOfOrNull { chunk ->
                         val chunkFailures = arrayOfNulls<ResolutionAttempt>(chunk.size)
                         val chunkWinner = coroutineScope {
                             val results = Channel<Triple<Int, ResolutionAttempt, Result<PlaybackResolution>>>(chunk.size)

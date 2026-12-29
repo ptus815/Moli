@@ -57,6 +57,13 @@ class PreparedPlugin internal constructor(
     val marketRepository: String? get() = compatibilityReview?.repository
 }
 
+data class BatchImportResult(
+    val installed: List<InstalledPlugin>,
+    val skippedCount: Int = 0,
+    val alreadyInstalledCount: Int = 0,
+    val fromZipCollection: Boolean = false,
+)
+
 internal data class PluginUpdateSnapshot(val manifest: PluginManifest, val fingerprint: String, val repository: String?, val enabled: Boolean)
 internal data class CompatibilityInstallReview(val expected: PluginUpdateSnapshot?, val repository: String?)
 @Keep
@@ -164,6 +171,141 @@ class ScriptPluginManager @Inject constructor(
                 inspectSourceInput(it, replacingId, url.trim().toHttpUrlOrNull()?.pathSegments?.lastOrNull())
             }
         } finally { file.delete() }
+    }
+
+    suspend fun importFileDirectly(uri: Uri, replacingId: String? = null): BatchImportResult = withContext(Dispatchers.IO) {
+        val file = File.createTempFile("source-file-", ".import", context.cacheDir)
+        try {
+            val input = context.contentResolver.openInputStream(uri)
+                ?: invalid("Unable to open source script")
+            input.use { raw ->
+                file.outputStream().use { out ->
+                    val buffer = ByteArray(8192)
+                    var total = 0L
+                    while (true) {
+                        val read = raw.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        if (total > MAX_ZIP_COLLECTION_BYTES) invalid("Source file exceeds size limit")
+                        out.write(buffer, 0, read)
+                    }
+                }
+            }
+            val name = if (uri.scheme == "file") uri.lastPathSegment else runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                }
+            }.getOrNull()
+            importSourceFileDirectly(file, name, replacingId)
+        } finally {
+            file.delete()
+        }
+    }
+
+    suspend fun importLinkDirectly(url: String, replacingId: String? = null): BatchImportResult = withContext(Dispatchers.IO) {
+        val file = File.createTempFile("source-link-", ".download", context.cacheDir)
+        try {
+            try { withTimeout(20_000) { downloadSourceLink(url.trim(), file) } }
+            catch (_: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                throw SourceException(SourceErrorCode.TIMEOUT)
+            }
+            val filename = url.trim().toHttpUrlOrNull()?.pathSegments?.lastOrNull()
+            importSourceFileDirectly(file, filename, replacingId)
+        } finally {
+            file.delete()
+        }
+    }
+
+    private suspend fun importSourceFileDirectly(
+        file: File,
+        filename: String?,
+        replacingId: String?,
+    ): BatchImportResult {
+        val isZip = file.inputStream().use(::hasZipHeader)
+        if (!isZip) {
+            val script = file.inputStream().use { input ->
+                decodeCompatibilityScriptFlexible(readCompatibilityScriptBytes(input)).removePrefix("\uFEFF")
+            }
+            if (replacingId == null) {
+                val existing = mutex.withLock { matchingCompatibilityScriptLocked(script) }
+                if (existing != null) {
+                    if (providers[existing.id]?.enabled == false) setEnabled(existing.id, true)
+                    val current = installed.value.firstOrNull { it.manifest.id == existing.id }
+                    return BatchImportResult(
+                        installed = listOfNotNull(current),
+                        alreadyInstalledCount = 1,
+                    )
+                }
+            }
+            val cleanName = filename?.takeIf { it.endsWith(".js", ignoreCase = true) }?.dropLast(3)?.trim()?.take(100)
+            val prepared = inspectCompatibilityScript(script, replacingId, filename = cleanName)
+            val result = try {
+                install(prepared, approved = true)
+            } finally {
+                discardPrepared(prepared)
+            }
+            return BatchImportResult(installed = listOf(result))
+        }
+
+        // Distinguish between a standard MeiloX source package (manifest.json + index.js)
+        // and a multi-JS ZIP collection (e.g. LX source bundle).
+        val zipScripts = extractZipJsScripts(file)
+        if (zipScripts == null) {
+            val prepared = file.inputStream().use(::inspectPackage)
+            if (replacingId != null && prepared.manifest.id != replacingId) {
+                discardPrepared(prepared)
+                invalid("The source package belongs to a different installation")
+            }
+            val result = try {
+                install(prepared, approved = true)
+            } finally {
+                discardPrepared(prepared)
+            }
+            return BatchImportResult(installed = listOf(result))
+        }
+
+        if (replacingId != null) {
+            throw SourceException(SourceErrorCode.INVALID_RESPONSE, "Cannot replace a single source with a ZIP bundle")
+        }
+        if (zipScripts.isEmpty()) {
+            invalid("ZIP archive contains no JS source files")
+        }
+
+        val installedList = mutableListOf<InstalledPlugin>()
+        var skippedCount = 0
+        var alreadyInstalledCount = 0
+        for ((scriptName, scriptText) in zipScripts) {
+            currentCoroutineContext().ensureActive()
+            val existing = mutex.withLock { matchingCompatibilityScriptLocked(scriptText) }
+            if (existing != null) {
+                if (providers[existing.id]?.enabled == false) setEnabled(existing.id, true)
+                alreadyInstalledCount++
+                continue
+            }
+            try {
+                val prepared = inspectCompatibilityScript(scriptText, replacingId = null, filename = scriptName)
+                val installed = try {
+                    install(prepared, approved = true)
+                } finally {
+                    discardPrepared(prepared)
+                }
+                installedList += installed
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: SourceException) {
+                skippedCount++
+            }
+        }
+        if (installedList.isEmpty() && alreadyInstalledCount == 0) {
+            invalid("No valid JS sources found in ZIP")
+        }
+        return BatchImportResult(
+            installed = installedList,
+            skippedCount = skippedCount,
+            alreadyInstalledCount = alreadyInstalledCount,
+            fromZipCollection = true,
+        )
     }
 
     private suspend fun inspectSourceInput(input: BufferedInputStream, replacingId: String?, filename: String?): PreparedPlugin {
@@ -524,7 +666,7 @@ class ScriptPluginManager @Inject constructor(
         val previous = providers[manifest.id]
         if (previous != null && previous.id != manifest.providerId) invalid("Updates cannot change provider identity")
         val previousState = if (destination.exists()) readState(destination) else
-            PluginInstallState(enabled = manifest.compatibility != "lx")
+            PluginInstallState(enabled = true)
         val hadDestination = destination.exists()
         val backup = File(root, ".${manifest.id}-${UUID.randomUUID()}")
         val stage = File(root, ".source-stage-${manifest.id}-${UUID.randomUUID()}")
@@ -796,6 +938,8 @@ class ScriptPluginManager @Inject constructor(
         private val LX_MARKERS = Regex("""\b(?:globalThis|window)\s*\.\s*lx\b|\blx\s*\.\s*(?:on|send|EVENT_NAMES)\b""")
         private val HTTP_LITERAL = Regex("""(?i)https?://([a-z0-9][a-z0-9.-]{2,252})(?=[:/\s`"'?&#]|$)""")
         private const val MAX_COMPATIBILITY_BYTES = 4 * 1024 * 1024
+        private const val MAX_ZIP_COLLECTION_BYTES = 32 * 1024 * 1024L
+        private const val MAX_ZIP_JS_SCRIPTS = 64
 
         internal fun inferredCompatibilityDomains(script: String): List<String> = HTTP_LITERAL.findAll(script)
             .map { it.groupValues[1].lowercase(java.util.Locale.ROOT) }.distinct()
@@ -829,6 +973,86 @@ class ScriptPluginManager @Inject constructor(
                     .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
             } catch (_: java.nio.charset.CharacterCodingException) {
                 throw SourceException(SourceErrorCode.INVALID_RESPONSE, "Source script must use UTF-8")
+            }
+        }
+
+        internal fun decodeCompatibilityScriptFlexible(bytes: ByteArray): String {
+            return try {
+                decodeCompatibilityScript(bytes)
+            } catch (_: SourceException) {
+                try {
+                    java.nio.charset.Charset.forName("GB18030").newDecoder()
+                        .onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT)
+                        .decode(ByteBuffer.wrap(bytes)).toString()
+                } catch (_: Exception) {
+                    throw SourceException(SourceErrorCode.INVALID_RESPONSE, "Source script encoding is not supported")
+                }
+            }
+        }
+
+        /**
+         * Extracts all `.js` script entries from a ZIP archive.
+         * Returns `null` if the archive is a standard MeiloX plugin package (`manifest.json` + `index.js` at root).
+         * Supports both UTF-8 and GB18030/GBK Windows ZIP filenames and skips `__MACOSX` / hidden metadata files.
+         */
+        internal fun extractZipJsScripts(zipFile: File): List<Pair<String, String>>? {
+            fun openAndRead(charset: java.nio.charset.Charset): List<Pair<String, String>>? {
+                return java.util.zip.ZipFile(zipFile, charset).use { zip ->
+                    if (zip.getEntry("manifest.json") != null && zip.getEntry("index.js") != null) {
+                        return null
+                    }
+                    val scripts = mutableListOf<Triple<String, String, String>>()
+                    var totalBytes = 0L
+                    val entries = zip.entries()
+                    while (entries.hasMoreElements()) {
+                        val entry = entries.nextElement()
+                        if (entry.isDirectory) continue
+                        val normalized = entry.name.replace('\\', '/').trimStart('/')
+                        val segments = normalized.split('/').filter(String::isNotBlank)
+                        if (segments.isEmpty()) continue
+                        if (segments.any { it.equals("__MACOSX", ignoreCase = true) || it.startsWith('.') }) continue
+                        val baseName = segments.last()
+                        if (!baseName.endsWith(".js", ignoreCase = true)) continue
+                        if (scripts.size >= MAX_ZIP_JS_SCRIPTS) break
+
+                        val bytes = zip.getInputStream(entry).use { input ->
+                            val out = java.io.ByteArrayOutputStream()
+                            val buffer = ByteArray(8192)
+                            var fileBytes = 0L
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                fileBytes += read
+                                totalBytes += read
+                                if (fileBytes > MAX_COMPATIBILITY_BYTES || totalBytes > MAX_ZIP_COLLECTION_BYTES) {
+                                    throw SourceException(SourceErrorCode.PLUGIN, "ZIP script exceeds size limit")
+                                }
+                                out.write(buffer, 0, read)
+                            }
+                            out.toByteArray()
+                        }
+                        if (bytes.isEmpty()) continue
+                        val decoded = runCatching { decodeCompatibilityScriptFlexible(bytes).removePrefix("\uFEFF") }.getOrNull()
+                            ?: continue
+                        val displayName = baseName.dropLast(3).trim().take(100)
+                        scripts += Triple(normalized, displayName, decoded)
+                    }
+                    scripts.sortedBy { it.first }.map { it.second to it.third }
+                }
+            }
+            return try {
+                openAndRead(Charsets.UTF_8)
+            } catch (error: IllegalArgumentException) {
+                try {
+                    openAndRead(java.nio.charset.Charset.forName("GB18030"))
+                } catch (_: Exception) {
+                    throw SourceException(SourceErrorCode.PLUGIN, "Unable to read ZIP archive")
+                }
+            } catch (error: SourceException) {
+                throw error
+            } catch (_: Exception) {
+                throw SourceException(SourceErrorCode.PLUGIN, "Unable to read ZIP archive")
             }
         }
 

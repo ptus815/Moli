@@ -36,6 +36,8 @@ import timber.log.Timber
 @HiltAndroidApp
 class AppContext : Application(), SingletonImageLoader.Factory {
     @Inject lateinit var sourcePlugins: ScriptPluginManager
+    @Inject lateinit var providerRegistry: com.ljyh.mei.source.core.ProviderRegistry
+    @Inject lateinit var sourcePreferences: com.ljyh.mei.source.core.SourcePreferences
     @Inject lateinit var sourceArtwork: com.ljyh.mei.source.script.SourceArtworkStore
     @Inject internal lateinit var mcpService: McpService
     private val sourceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -60,7 +62,10 @@ class AppContext : Application(), SingletonImageLoader.Factory {
         Timber.plant(FileLoggingTree(applicationContext))
         imageCacheSettings.start()
         com.ljyh.mei.source.script.SourceArtworkRegistry.attach(sourceArtwork)
-        sourceScope.launch { sourcePlugins.loadInstalled() }
+        sourceScope.launch {
+            sourcePlugins.loadInstalled()
+            sourcePreferences.syncDefaultFallbackOrder(providerRegistry.playable())
+        }
         mcpService.start()
     }
 

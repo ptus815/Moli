@@ -1283,6 +1283,10 @@
     <string name="source_missing">音源已移除或未安装</string>
     <string name="source_reload_config">重新加载配置</string>
     <string name="source_import_file">从文件导入</string>
+    <string name="source_import_file_subtitle">支持 JS 音源或 ZIP 音源包，导入后直接启用</string>
+    <string name="source_zip_import_summary">已从 ZIP 包导入并启用 %1$d 个音源。</string>
+    <string name="source_zip_import_summary_partial">已导入 %1$d 个音源（已存在 %2$d 个，跳过 %3$d 个无效文件）。</string>
+    <string name="source_zip_import_all_existing">ZIP 包中的 %1$d 个音源均已存在并已启用。</string>
     <string name="source_default_browse">默认浏览源</string>
     <string name="source_default_search">默认搜索源</string>
     <string name="source_auto_update">启动时自动更新</string>

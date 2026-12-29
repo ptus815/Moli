@@ -64,6 +64,7 @@ class SourceManagementViewModel @Inject constructor(
     private val mutableFallbackOrder = MutableStateFlow<List<String>?>(null)
     val fallbackOrder = mutableFallbackOrder.asStateFlow()
     private var savedFallbackOrder = emptyList<String>()
+    private var savedFallbackOrderCustomized = false
     private var pendingFallbackOrder: List<String>? = null
     private var pendingPersistedOrder: List<String>? = null
     private var fallbackOrderVersion = 0L
@@ -81,17 +82,22 @@ class SourceManagementViewModel @Inject constructor(
             finally { withContext(NonCancellable) { runCatching { discardPending() } } }
         }
         viewModelScope.launch {
-            combine(preferences.settings, registry.revision) { settings, _ -> settings.fallbackOrder }
-                .collect { order ->
-                    savedFallbackOrder = order
-                    if (pendingPersistedOrder == order) {
-                        pendingFallbackOrder = null
-                        pendingPersistedOrder = null
-                    }
-                    refreshFallbackOrder()
+            combine(preferences.settings, registry.revision) { settings, _ ->
+                settings.fallbackOrder to settings.fallbackOrderCustomized
+            }.collect { (order, customized) ->
+                savedFallbackOrder = order
+                savedFallbackOrderCustomized = customized
+                if (pendingPersistedOrder == order) {
+                    pendingFallbackOrder = null
+                    pendingPersistedOrder = null
                 }
+                refreshFallbackOrder()
+            }
         }
-        action { manager.loadInstalled() }
+        action {
+            manager.loadInstalled()
+            preferences.syncDefaultFallbackOrder(registry.playable())
+        }
     }
     private fun action(block: suspend () -> Unit) {
         launchAction(::showSourceError, block)
@@ -108,7 +114,58 @@ class SourceManagementViewModel @Inject constructor(
     private fun showSourceError(error: Exception) {
         message.value = context.getString(sourceErrorResource((error as? SourceException)?.code))
     }
-    fun reload() { action { manager.loadInstalled() } }
+    fun reload() {
+        action {
+            manager.loadInstalled()
+            preferences.syncDefaultFallbackOrder(registry.playable())
+        }
+    }
+
+    fun importFileDirectly(uri: Uri, replacingId: String? = null, onImported: (BatchImportResult) -> Unit = {}) = action {
+        discardPending()
+        val result = manager.importFileDirectly(uri, replacingId)
+        finishDirectImport(result, replacingId, onImported)
+    }
+
+    fun importLinkDirectly(url: String, replacingId: String? = null, onImported: (BatchImportResult) -> Unit = {}) {
+        if (linkInspection?.isActive == true) return
+        linkInspection = launchAction(onFailure = { linkImportFailed.value = true }) {
+            discardPending()
+            linkImportFailed.value = false
+            val result = manager.importLinkDirectly(url, replacingId)
+            finishDirectImport(result, replacingId, onImported)
+        }
+    }
+
+    private suspend fun finishDirectImport(
+        result: BatchImportResult,
+        replacingId: String?,
+        onImported: (BatchImportResult) -> Unit,
+    ) {
+        val hasLx = result.fromZipCollection || result.installed.any { it.manifest.compatibility == "lx" }
+        includePlayableFallbacks(enableAutoFallback = hasLx)
+        if (replacingId != null) {
+            editing.value?.takeIf { it.manifest.id == replacingId }?.let {
+                editing.value = manager.installed.value.find { installed -> installed.manifest.id == replacingId }
+            }
+        }
+        resolver.invalidate()
+        if (result.fromZipCollection) {
+            message.value = when {
+                result.installed.isEmpty() && result.alreadyInstalledCount > 0 ->
+                    context.getString(R.string.source_zip_import_all_existing, result.alreadyInstalledCount)
+                result.skippedCount > 0 || result.alreadyInstalledCount > 0 ->
+                    context.getString(
+                        R.string.source_zip_import_summary_partial,
+                        result.installed.size,
+                        result.alreadyInstalledCount,
+                        result.skippedCount,
+                    )
+                else -> context.getString(R.string.source_zip_import_summary, result.installed.size)
+            }
+        }
+        onImported(result)
+    }
 
     fun inspect(uri: Uri, replacingId: String? = null) = action {
         discardPending()
@@ -282,9 +339,18 @@ class SourceManagementViewModel @Inject constructor(
         includePlayableFallbacks()
         resolver.invalidate()
     }
-    private suspend fun includePlayableFallbacks() {
+    private suspend fun includePlayableFallbacks(enableAutoFallback: Boolean = false) {
         preferences.update { settings ->
-            settings.copy(fallbackOrder = (settings.fallbackOrder + registry.playable().map { it.instanceId.value }).distinct())
+            val arranged = arrangePlayableFallbackOrder(
+                settings.fallbackOrder,
+                registry.playable(),
+                settings.fallbackOrderCustomized,
+            )
+            val missingSaved = settings.fallbackOrder.filter { it !in arranged }
+            settings.copy(
+                autoFallbackEnabled = if (enableAutoFallback) true else settings.autoFallbackEnabled,
+                fallbackOrder = (arranged + missingSaved).distinct(),
+            )
         }
     }
     fun update(transform: (SourceSettings) -> SourceSettings) = action { preferences.update(transform) }
@@ -292,6 +358,7 @@ class SourceManagementViewModel @Inject constructor(
     fun reorderFallbackOrder(instanceIds: List<String>) {
         val reordered = orderedPlayableInstances(instanceIds, registry.playable().map { it.instanceId.value })
         if (reordered == mutableFallbackOrder.value) return
+        savedFallbackOrderCustomized = true
         pendingFallbackOrder = reordered
         pendingPersistedOrder = null
         mutableFallbackOrder.value = reordered
@@ -306,9 +373,9 @@ class SourceManagementViewModel @Inject constructor(
                     preferences.update { settings ->
                         val completeOrder = mergeFallbackOrder(settings.fallbackOrder, reordered)
                         stored = completeOrder
-                        changed = completeOrder != settings.fallbackOrder
+                        changed = completeOrder != settings.fallbackOrder || !settings.fallbackOrderCustomized
                         if (version == fallbackOrderVersion) pendingPersistedOrder = completeOrder
-                        settings.copy(fallbackOrder = completeOrder)
+                        settings.copy(fallbackOrder = completeOrder, fallbackOrderCustomized = true)
                     }
                     committed = true
                 }
@@ -330,9 +397,10 @@ class SourceManagementViewModel @Inject constructor(
     }
 
     private fun refreshFallbackOrder() {
-        mutableFallbackOrder.value = orderedPlayableInstances(
+        mutableFallbackOrder.value = arrangePlayableFallbackOrder(
             pendingFallbackOrder ?: savedFallbackOrder,
-            registry.playable().map { it.instanceId.value },
+            registry.playable(),
+            savedFallbackOrderCustomized,
         )
     }
     fun chooseMatch(pending: PendingSourceMatch, candidate: MatchCandidate) = action {

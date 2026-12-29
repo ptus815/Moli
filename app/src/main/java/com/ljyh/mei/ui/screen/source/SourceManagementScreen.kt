@@ -85,7 +85,14 @@ fun SourceManagementScreen(
     val nav = LocalNavController.current
     val padding = LocalPlayerAwareWindowInsets.current.asPaddingValues()
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { viewModel.inspect(it, replacingId = pluginId) }
+        uri?.let {
+            viewModel.importFileDirectly(it, replacingId = pluginId) { result ->
+                val single = result.installed.singleOrNull()
+                if (!result.fromZipCollection && single != null && single.status == SourceStatus.NEEDS_CONFIGURATION && pluginId != single.manifest.id) {
+                    Screen.SourcePluginSettings.navigate(nav) { addPath(Uri.encode(single.manifest.id)) }
+                }
+            }
+        }
     }
     val ready = searchableProviders(providers)
     val browseReady = browsableProviders(providers)
@@ -316,7 +323,13 @@ fun SourceManagementScreen(
             item { GlasmioGroupedList {
                 GlasmioListRow(title = marketTitle, systemName = "square.grid.2x2", enabled = !working,
                     onClick = { Screen.SourceMarket.navigate(nav) })
-                GlasmioListRow(title = resources.getString(R.string.source_import_file), systemName = "square.and.arrow.down", enabled = !working, onClick = { importer.launch(arrayOf("*/*")) })
+                GlasmioListRow(
+                    title = resources.getString(R.string.source_import_file),
+                    subtitle = stringResource(R.string.source_import_file_subtitle),
+                    systemName = "square.and.arrow.down",
+                    enabled = !working,
+                    onClick = { importer.launch(arrayOf("*/*")) },
+                )
                 GlasmioListRow(title = stringResource(R.string.source_import_from_link), systemName = "link", enabled = !working, onClick = openLinkImport)
                 plugins.forEach { installed ->
                     GlasmioListRow(
@@ -419,7 +432,15 @@ fun SourceManagementScreen(
         viewModel.cancelImport()
     }
     fun inspectLink() {
-        if (showLinkImport && !working && validLink) viewModel.inspectLink(url, replacingId = pluginId)
+        if (showLinkImport && !working && validLink) {
+            viewModel.importLinkDirectly(url, replacingId = pluginId) { result ->
+                showLinkImport = false
+                val single = result.installed.singleOrNull()
+                if (!result.fromZipCollection && single != null && single.status == SourceStatus.NEEDS_CONFIGURATION && pluginId != single.manifest.id) {
+                    Screen.SourcePluginSettings.navigate(nav) { addPath(Uri.encode(single.manifest.id)) }
+                }
+            }
+        }
     }
     GlasmioAlertDialog(
         visible = reviewing || showLinkImport,
@@ -431,7 +452,7 @@ fun SourceManagementScreen(
             GlasmioAlertButtonSpec(
                 label = stringResource(when {
                     working && !showingReview -> R.string.source_import_checking
-                    !showingReview -> R.string.source_import_review
+                    !showingReview -> R.string.source_import_install
                     updating -> R.string.source_import_update
                     else -> R.string.source_import_install
                 }),
@@ -439,9 +460,7 @@ fun SourceManagementScreen(
                 onClick = {
                     if (reviewing) {
                         viewModel.install(if (compatibility) parseCompatibilityDomains(domains.text) else null) { installed ->
-                            val configure = installed.status == SourceStatus.NEEDS_CONFIGURATION ||
-                                !updating && installed.manifest.compatibility != null
-                            if (configure && pluginId != installed.manifest.id) {
+                            if (installed.status == SourceStatus.NEEDS_CONFIGURATION && pluginId != installed.manifest.id) {
                                 Screen.SourcePluginSettings.navigate(nav) { addPath(Uri.encode(installed.manifest.id)) }
                             }
                         }

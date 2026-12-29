@@ -1210,6 +1210,10 @@
     <string name="source_missing">音源が削除されたか、インストールされていません</string>
     <string name="source_reload_config">設定を再読み込み</string>
     <string name="source_import_file">ファイルから読み込む</string>
+    <string name="source_import_file_subtitle">JS 音源や ZIP 音源パックに対応し、読み込み後すぐに有効化します</string>
+    <string name="source_zip_import_summary">ZIP から %1$d 件の音源を読み込んで有効化しました。</string>
+    <string name="source_zip_import_summary_partial">%1$d 件を読み込みました（既存 %2$d 件、スキップ %3$d 件）。</string>
+    <string name="source_zip_import_all_existing">ZIP 内の %1$d 件の音源はすべて読み込み済みで有効です。</string>
     <string name="source_default_browse">ブラウズの既定の音源</string>
     <string name="source_default_search">検索の既定の音源</string>
     <string name="source_auto_update">起動時に自動更新</string>

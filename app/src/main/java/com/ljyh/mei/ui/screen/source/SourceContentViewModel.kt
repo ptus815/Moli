@@ -1527,7 +1527,13 @@ class SourceContentViewModel internal constructor(
                 if (registry.provider(providerId) !== owner) throw CancellationException("Source changed while opening login")
                 bound.login(action)
                 preferences.update { settings ->
-                    settings.copy(fallbackOrder = (settings.fallbackOrder + registry.playable().map { it.instanceId.value }).distinct())
+                    val arranged = com.ljyh.mei.source.core.arrangePlayableFallbackOrder(
+                        settings.fallbackOrder,
+                        registry.playable(),
+                        settings.fallbackOrderCustomized,
+                    )
+                    val missingSaved = settings.fallbackOrder.filter { it !in arranged }
+                    settings.copy(fallbackOrder = (arranged + missingSaved).distinct())
                 }
                 if (request.value == requested && registry.provider(providerId) === owner) refresh()
             } catch (cancelled: CancellationException) { throw cancelled

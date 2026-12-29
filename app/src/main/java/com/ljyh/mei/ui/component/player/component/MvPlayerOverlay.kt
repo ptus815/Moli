@@ -118,7 +118,6 @@ fun MvPlayerOverlay(
     // Default inline rectangular portrait mode; toggle switches to landscape fullscreen and back.
     var isFullscreen by remember { mutableStateOf(false) }
 
-    val isCompactDevice = configuration.smallestScreenWidthDp < 600
     val previousOrientation = remember(activity) {
         activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
@@ -127,11 +126,11 @@ fun MvPlayerOverlay(
             activity?.requestedOrientation = previousOrientation
         }
     }
-    LaunchedEffect(activity, isFullscreen, isCompactDevice) {
-        activity?.requestedOrientation = when {
-            isFullscreen -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            isCompactDevice -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            else -> previousOrientation
+    LaunchedEffect(activity, isFullscreen) {
+        activity?.requestedOrientation = if (isFullscreen) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
     }
 
@@ -150,11 +149,25 @@ fun MvPlayerOverlay(
         }
     }
 
+    val exitToPortrait = {
+        isFullscreen = false
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    }
+    val enterFullscreen = {
+        isFullscreen = true
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    }
+    val dismissMv = {
+        isFullscreen = false
+        activity?.requestedOrientation = previousOrientation
+        onDismiss()
+    }
+
     BackHandler {
         if (isFullscreen) {
-            isFullscreen = false
+            exitToPortrait()
         } else {
-            onDismiss()
+            dismissMv()
         }
     }
 
@@ -284,20 +297,31 @@ fun MvPlayerOverlay(
         ) {
             when (mvState) {
                 is MvUiState.Idle, is MvUiState.Loading -> {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        CircularProgressIndicator(
-                            color = Color.White,
-                            strokeWidth = 2.5.dp,
-                            modifier = Modifier.size(30.dp),
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        MvBackArrowButton(
+                            isFullscreen = isFullscreen,
+                            onClick = dismissMv,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .then(if (isFullscreen) Modifier.windowInsetsPadding(safeInsets) else Modifier)
+                                .padding(start = if (isFullscreen) 18.dp else 8.dp, top = if (isFullscreen) 24.dp else 8.dp),
                         )
-                        Text(
-                            text = stringResource(R.string.player_mv_loading),
-                            color = Color.White.copy(alpha = 0.85f),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
+                        Column(
+                            modifier = Modifier.align(Alignment.Center),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier.size(30.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.player_mv_loading),
+                                color = Color.White.copy(alpha = 0.85f),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
                     }
                 }
 
@@ -315,7 +339,7 @@ fun MvPlayerOverlay(
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             MvOverlayPillButton(text = stringResource(R.string.player_mv_retry), onClick = onRetry)
-                            MvOverlayPillButton(text = stringResource(R.string.player_mv_close), onClick = onDismiss)
+                            MvOverlayPillButton(text = stringResource(R.string.player_mv_close), onClick = dismissMv)
                         }
                     }
                 }
@@ -334,7 +358,7 @@ fun MvPlayerOverlay(
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             MvOverlayPillButton(text = stringResource(R.string.player_mv_retry), onClick = onRetry)
-                            MvOverlayPillButton(text = stringResource(R.string.player_mv_close), onClick = onDismiss)
+                            MvOverlayPillButton(text = stringResource(R.string.player_mv_close), onClick = dismissMv)
                         }
                     }
                 }
@@ -353,8 +377,9 @@ fun MvPlayerOverlay(
                             onTogglePlayPause = {
                                 if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                             },
-                            onEnterFullscreen = { isFullscreen = true },
-                            onExitToPortrait = { isFullscreen = false },
+                            onEnterFullscreen = enterFullscreen,
+                            onExitToPortrait = exitToPortrait,
+                            onDismiss = dismissMv,
                         )
                     }
                 }
@@ -377,6 +402,7 @@ private fun MvVideoSurfaceAndControls(
     onTogglePlayPause: () -> Unit,
     onEnterFullscreen: () -> Unit,
     onExitToPortrait: () -> Unit,
+    onDismiss: () -> Unit,
 ) {
     BoxWithConstraints(
         modifier = Modifier.fillMaxSize(),
@@ -428,33 +454,46 @@ private fun MvVideoSurfaceAndControls(
                     .fillMaxSize()
                     .background(scrimBrush),
             ) {
-                // Clean title in fullscreen only (zero top icons: no close X, no MV feed pill, no quality badge).
+                // Top-left exit MV button (←) in both inline and fullscreen modes; title sits beside it in fullscreen.
                 if (isFullscreen) {
-                    Column(
+                    Row(
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .fillMaxWidth()
                             .windowInsetsPadding(safeInsets)
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                            .padding(start = 18.dp, end = 18.dp, top = 24.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text(
-                            text = mvInfo.title,
-                            color = Color.White,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (mvInfo.artistName.isNotBlank()) {
+                        MvBackArrowButton(isFullscreen = true, onClick = onDismiss)
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = mvInfo.artistName,
-                                color = Color.White.copy(alpha = 0.7f),
-                                style = MaterialTheme.typography.bodySmall,
+                                text = mvInfo.title,
+                                color = Color.White,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            if (mvInfo.artistName.isNotBlank()) {
+                                Text(
+                                    text = mvInfo.artistName,
+                                    color = Color.White.copy(alpha = 0.7f),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
+                } else {
+                    MvBackArrowButton(
+                        isFullscreen = false,
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp),
+                    )
                 }
 
                 // Center Play / Pause or Buffering Indicator
@@ -485,14 +524,25 @@ private fun MvVideoSurfaceAndControls(
                     }
                 }
 
-                // Isolated bottom scrubber + Fullscreen / Portrait mode toggle
+                // Right-middle Portrait button in fullscreen mode (clear of bottom scrubber and corner gestures).
+                if (isFullscreen) {
+                    MvPortraitSideButton(
+                        label = stringResource(R.string.mv_feed_portrait),
+                        onClick = onExitToPortrait,
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .windowInsetsPadding(safeInsets)
+                            .padding(end = 16.dp),
+                    )
+                }
+
+                // Isolated bottom scrubber + Fullscreen toggle in inline mode
                 MvOverlayProgressBar(
                     exoPlayer = exoPlayer,
                     fallbackDurationMs = mvInfo.durationMs,
                     isVideoPlaying = isVideoPlaying,
                     isFullscreen = isFullscreen,
                     onEnterFullscreen = onEnterFullscreen,
-                    onExitToPortrait = onExitToPortrait,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
@@ -507,6 +557,62 @@ private fun MvVideoSurfaceAndControls(
     }
 }
 
+@Composable
+private fun MvBackArrowButton(
+    isFullscreen: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .size(if (isFullscreen) 38.dp else 32.dp)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.45f))
+            .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        SfIcon(
+            systemName = "arrow.left",
+            contentDescription = stringResource(R.string.player_mv_close),
+            size = if (isFullscreen) 18.dp else 15.dp,
+            tint = Color.White,
+        )
+    }
+}
+
+@Composable
+private fun MvPortraitSideButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val sideShape = remember { ContinuousRoundedRectangle(14.dp) }
+    Column(
+        modifier = modifier
+            .clip(sideShape)
+            .background(Color.Black.copy(alpha = 0.52f))
+            .border(1.dp, Color.White.copy(alpha = 0.26f), sideShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        SfIcon(
+            systemName = "rectangle.portrait",
+            contentDescription = label,
+            size = 18.dp,
+            tint = Color.White,
+        )
+        Text(
+            text = label,
+            color = Color.White,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
 @OptIn(UnstableApi::class)
 @Composable
 private fun MvOverlayProgressBar(
@@ -515,7 +621,6 @@ private fun MvOverlayProgressBar(
     isVideoPlaying: Boolean,
     isFullscreen: Boolean,
     onEnterFullscreen: () -> Unit,
-    onExitToPortrait: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var currentPositionMs by remember(exoPlayer) { mutableLongStateOf(0L) }
@@ -557,7 +662,7 @@ private fun MvOverlayProgressBar(
             ),
             modifier = Modifier.fillMaxWidth().height(if (isFullscreen) 26.dp else 22.dp),
         )
-        Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(6.dp))
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -568,23 +673,12 @@ private fun MvOverlayProgressBar(
                 color = Color.White.copy(alpha = 0.85f),
                 fontSize = 11.sp,
             )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (!isFullscreen) {
-                    MvModeChip(
-                        systemName = "arrow.up.left.and.arrow.down.right",
-                        label = stringResource(R.string.player_mv_fullscreen),
-                        onClick = onEnterFullscreen,
-                    )
-                } else {
-                    MvModeChip(
-                        systemName = "rectangle.portrait",
-                        label = stringResource(R.string.mv_feed_portrait),
-                        onClick = onExitToPortrait,
-                    )
-                }
+            if (!isFullscreen) {
+                MvModeChip(
+                    systemName = "arrow.up.left.and.arrow.down.right",
+                    label = stringResource(R.string.player_mv_fullscreen),
+                    onClick = onEnterFullscreen,
+                )
             }
         }
     }
