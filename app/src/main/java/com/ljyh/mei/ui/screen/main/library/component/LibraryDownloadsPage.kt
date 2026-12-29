@@ -101,6 +101,7 @@ import com.ljyh.mei.source.api.SourceArtist
 import com.ljyh.mei.source.api.SourceAlbum
 import com.ljyh.mei.ui.model.MoreAction
 import com.ljyh.mei.utils.DownloadManager
+import com.ljyh.mei.utils.DownloadManager.DeleteTarget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -164,6 +165,32 @@ internal fun LibraryDownloadsPage(
     val allEntries = remember(songs, tasks) {
         buildDownloadLibraryEntries(songs, tasks, "", DownloadLibraryFilter.All, DownloadLibrarySort.Recent)
     }
+    val targets = remember(entries, filter) { entries.mapNotNull { it.deleteTarget(filter) }.associateBy { it.songId } }
+    var selectionActive by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf(emptySet<DeleteTarget>()) }
+    var confirmation by remember { mutableStateOf<Set<DeleteTarget>?>(null) }
+    val checked = remember(selected, targets) { selected.filterTo(mutableSetOf()) { targets[it.songId] == it } }
+    val allChecked = checked.isNotEmpty() && checked.size == targets.size
+    fun finishSelection() {
+        selectionActive = false
+        selected = emptySet()
+        confirmation = null
+    }
+    val batchDeletion = rememberBatchDeletion { failed ->
+        if (failed.isEmpty()) finishSelection() else {
+            selectionActive = true
+            selected = failed
+        }
+    }
+    val deleting = batchDeletion.isRunning
+    // A batch restored after recreation reopens selection mode.
+    val selecting = selectionActive || deleting
+    val visibleEntries = remember(selecting, entries, targets) {
+        if (selecting) entries.filter { it.key in targets } else entries
+    }
+    androidx.activity.compose.BackHandler(enabled = selecting && confirmation == null) {
+        if (!deleting) finishSelection()
+    }
     val playable = entries.filter { it.canPlay }
     val pageTitle = stringResource(if (isCategoryPage) R.string.app_tab_library_downloads else R.string.app_tab_library)
     val queueTitle = stringResource(R.string.app_tab_library_downloads)
@@ -185,16 +212,31 @@ internal fun LibraryDownloadsPage(
     }
 
     MeiloXPinnedListPage(
-        title = pageTitle,
+        title = if (selecting) stringResource(R.string.download_selection_count, checked.size) else pageTitle,
         listState = listState,
         bottomPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding(),
         horizontalContentPadding = if (landscape) 32.dp else 16.dp,
         topContentPaddingAdjustment = if (landscape) com.ljyh.mei.constants.LandscapeSearchTopAdjustment else 0.dp,
         largeTitleHorizontalPadding = 0.dp,
         verticalArrangement = Arrangement.spacedBy(0.dp),
-        onNavigateBack = if (isNavigationTab) null else ({ navController.navigateUp() }),
+        onNavigateBack = if (selecting || isNavigationTab) null else ({ navController.navigateUp() }),
         actions = {
-            listOfNotNull(
+            if (selecting) listOf(
+                meiloxHeaderAction("downloads.all", stringResource(if (allChecked) R.string.download_select_none else R.string.album_select_all),
+                    onClick = { selected = if (allChecked) emptySet() else targets.values.toSet() },
+                    enabled = !deleting && targets.isNotEmpty(), visualKey = allChecked,
+                ) { SfIcon(if (allChecked) "checklist.unchecked" else "checklist.checked", null, size = 18.dp) },
+                meiloxHeaderAction("downloads.delete", stringResource(R.string.delete),
+                    onClick = { if (checked.isNotEmpty() && !deleting) confirmation = checked.toSet() },
+                    enabled = checked.isNotEmpty() && !deleting,
+                ) { SfIcon("trash", null, size = 18.dp, tint = colors.destructive) },
+                meiloxHeaderAction("downloads.cancel", stringResource(R.string.cancel),
+                    onClick = ::finishSelection, enabled = !deleting,
+                ) { SfIcon("xmark", null, size = 17.dp) },
+            ) else listOfNotNull(
+                if (targets.isNotEmpty()) meiloxHeaderAction("downloads.select", stringResource(R.string.album_multi_select),
+                    onClick = { focus.clearFocus(); searchActive = false; selectionActive = true },
+                ) { SfIcon("checkmark.circle", null, size = 18.dp) } else null,
                 meiloxHeaderAction(
                     key = "library-downloads.sort",
                     contentDescription = stringResource(R.string.local_library_sort),
@@ -205,7 +247,7 @@ internal fun LibraryDownloadsPage(
             )
         },
     ) {
-        item("library-search") {
+        if (!selecting) item("library-search") {
             GlasmioSearchBar(
                 query = search,
                 onQueryChange = { search = it },
@@ -218,7 +260,7 @@ internal fun LibraryDownloadsPage(
                 modifier = Modifier.fillMaxWidth().padding(top = if (landscape) 0.dp else 12.dp, bottom = 12.dp),
             )
         }
-        if (!isCategoryPage) item("library-pages") {
+        if (!selecting && !isCategoryPage) item("library-pages") {
             GlasmioSegmentedControl(
                 items = pages.map { it to stringResource(it.titleRes) },
                 selected = LibraryPage.Downloads,
@@ -227,7 +269,7 @@ internal fun LibraryDownloadsPage(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
             )
         }
-        item("download-filters") {
+        if (!selecting) item("download-filters") {
             GlasmioSegmentedControl(
                 items = DownloadLibraryFilter.entries.map { it to stringResource(it.labelRes()) },
                 selected = filter,
@@ -235,7 +277,7 @@ internal fun LibraryDownloadsPage(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
             )
         }
-        item("local-scan") {
+        if (!selecting) item("local-scan") {
             GlasmioGroupedList(modifier = Modifier.padding(bottom = 12.dp)) {
                 GlasmioListRow(
                     title = stringResource(R.string.local_library_scan),
@@ -280,16 +322,34 @@ internal fun LibraryDownloadsPage(
                 if (search.text.isBlank()) Text(stringResource(R.string.local_library_empty_hint), style = IosTypography.subheadline, color = colors.secondaryContent)
             }
         }
-        items(entries, key = { it.key }, contentType = { "offline-song" }) { entry ->
-            Box(Modifier.padding(horizontal = if (landscape) 0.dp else 4.dp)) {
+        items(visibleEntries, key = { it.key }, contentType = { "offline-song" }) { entry ->
+            val rowModifier = Modifier.padding(horizontal = if (landscape) 0.dp else 4.dp)
+            val showDivider = entry.key != visibleEntries.lastOrNull()?.key
+            val target = if (selecting) targets[entry.key] else null
+            if (target != null) DownloadSelectionRow(
+                entry = entry,
+                checked = target in checked,
+                enabled = !deleting,
+                onToggle = { if (!deleting) selected = if (target in selected) selected - target else selected + target },
+                showDivider = showDivider,
+                modifier = rowModifier,
+            ) else Box(rowModifier) {
                 DownloadLibraryRow(
                     entry = entry,
                     onPlay = { play(entry) },
                     onMore = { selection = entry.key to it },
                     menuAnchorState = trackMenuAnchor,
-                    showDivider = entry.key != entries.lastOrNull()?.key,
+                    showDivider = showDivider,
                 )
             }
+        }
+    }
+
+    BatchDeleteConfirmation(confirmation, onDismiss = { confirmation = null }) { snapshot ->
+        if (!deleting) {
+            confirmation = null
+            if (scan.isScanning) viewModel.cancelScan()
+            batchDeletion.start(snapshot)
         }
     }
 
@@ -398,10 +458,11 @@ internal fun LibraryDownloadsPage(
 internal fun DownloadLibraryRow(
     entry: DownloadLibraryEntry,
     onPlay: () -> Unit,
-    onMore: (Rect) -> Unit,
+    onMore: ((Rect) -> Unit)?,
     landscape: Boolean = rememberDeviceInfo().usesWideLayout,
     showDivider: Boolean = true,
     menuAnchorState: TrackMenuAnchorState? = null,
+    selecting: Boolean = false,
 ) {
     val colors = LocalGlassColors.current
     val task = entry.task
@@ -422,9 +483,10 @@ internal fun DownloadLibraryRow(
             album = entry.album,
             suffix = detail,
             suffixColor = if (task?.status == DownloadStatus.FAILED) colors.destructive else colors.secondaryContent,
-            onClick = if (entry.canPlay) onPlay else null,
+            // In selection mode the enclosing DownloadSelectionRow handles every tap.
+            onClick = if (entry.canPlay && !selecting) onPlay else null,
             fullWidthTrackPress = true,
-            copyNamesOnLongPress = true,
+            copyNamesOnLongPress = !selecting,
             onMore = onMore,
             menuAnchorState = menuAnchorState,
             showDivider = showDivider,
