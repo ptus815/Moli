@@ -130,8 +130,10 @@
             body = JSON.stringify(body);
             setDefaultHeader("Content-Type", "application/json");
         }
-        const call = runtime.request({url: String(url), method: String(options.method || "GET").toUpperCase(),
-            headers, body, bodyEncoding, timeout: options.timeout});
+        const method = String(options.method || "GET").toUpperCase();
+        const call = runtime.request({url: String(url), method,
+            headers, body, bodyEncoding, timeout: options.timeout,
+            includeFinalUrl: method === "GET" || method === "HEAD"});
         let aborted = false;
         const abort = () => { aborted = true; call.abort(); };
         abort.abort = abort;
@@ -146,7 +148,7 @@
             if (typeof payload === "string" && (/[+/]json\b/i.test(contentType || "") || /^\s*(?:\{|\[)/.test(payload))) {
                 try { payload = JSON.parse(payload.replace(/^\uFEFF/, "")); } catch (_) {}
             }
-            callback(null, {statusCode: response.status, statusMessage: response.statusText ?? "", headers: responseHeaders, body: payload}, payload);
+            callback(null, {statusCode: response.status, statusMessage: response.statusText ?? "", headers: responseHeaders, body: payload, finalUrl: response.finalUrl}, payload);
         }, error => { if (!aborted) callback(error, null, null); });
         return abort;
     }

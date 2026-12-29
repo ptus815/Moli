@@ -49,7 +49,7 @@ internal object LxPlaybackCatalog {
         return locks[(key.hashCode() and Int.MAX_VALUE) % locks.size].withLock {
             val cached = synchronized(cache) { cache[key] }
             if (cached != null && System.nanoTime() < cached.expiresAt) return@withLock cached.candidates
-            val rows = withTimeoutOrNull(3_000L) { lookup(track, platform) }
+            val rows = withTimeoutOrNull(2_200L) { lookup(track, platform) }
                 ?: throw SourceException(SourceErrorCode.TIMEOUT)
             synchronized(cache) {
                 val lifetime = TimeUnit.SECONDS.toNanos(if (rows.isEmpty()) 30 else 300)
@@ -64,20 +64,29 @@ internal object LxPlaybackCatalog {
         if (platform == "tx" && track.ref.providerId == "qqmusic") {
             val id = track.ref.trackId
             if (!id.matches(Regex("[A-Za-z0-9]{1,80}"))) return emptyList()
-            val node = JsonObject().apply {
-                addProperty("module", "music.pf_song_detail_svr")
-                addProperty("method", "get_song_detail_yqq")
-                add("param", JsonObject().apply { addProperty("song_mid", id) })
-            }
-            val data = fetch("https://u.y.qq.com/cgi-bin/musicu.fcg", "data" to JsonObject().apply { add("req", node) }.toString())
-            val song = data.obj("req").obj("data").obj("track_info")
-            if (song.str("mid") != id || song.str("id").isBlank()) return emptyList()
-            return listOf(metadata(track, platform, song.str("id")).apply {
+            val directFallback = metadata(track, platform, id).apply {
                 addProperty("songmid", id)
-                addProperty("strMediaMid", song.obj("file").str("media_mid"))
-                addProperty("albumId", song.obj("album").str("mid"))
-                addProperty("albumMid", song.obj("album").str("mid"))
-            })
+                addProperty("strMediaMid", id)
+            }
+            val enriched = withTimeoutOrNull(1_200L) {
+                runCatching {
+                    val node = JsonObject().apply {
+                        addProperty("module", "music.pf_song_detail_svr")
+                        addProperty("method", "get_song_detail_yqq")
+                        add("param", JsonObject().apply { addProperty("song_mid", id) })
+                    }
+                    val data = fetch("https://u.y.qq.com/cgi-bin/musicu.fcg", "data" to JsonObject().apply { add("req", node) }.toString())
+                    val song = data.obj("req").obj("data").obj("track_info")
+                    if (song.str("mid") != id || song.str("id").isBlank()) null
+                    else metadata(track, platform, song.str("id")).apply {
+                        addProperty("songmid", id)
+                        addProperty("strMediaMid", song.obj("file").str("media_mid").ifBlank { id })
+                        addProperty("albumId", song.obj("album").str("mid"))
+                        addProperty("albumMid", song.obj("album").str("mid"))
+                    }
+                }.getOrNull()
+            }
+            return listOf(enriched ?: directFallback)
         }
         val query = (listOf(track.title) + track.artists.take(2).map { it.name }).joinToString(" ").take(256)
         val rows = when (platform) {

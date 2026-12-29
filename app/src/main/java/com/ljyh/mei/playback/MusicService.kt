@@ -1000,6 +1000,9 @@ class MusicService : MediaLibraryService(),
         resumePlayback: Boolean,
         refreshQueuedSources: Boolean = false,
     ) {
+        nextTrackPreResolveJob?.cancel()
+        nextTrackPreResolveJob = null
+        lastPreResolvedMediaId = null
         resetPlaybackSourcesForQualityChange()
         isRefreshingPlaybackSource = true
         try {
@@ -1013,6 +1016,8 @@ class MusicService : MediaLibraryService(),
     }
 
     fun resetRejectedPlaybackSources() {
+        nextTrackPreResolveJob?.cancel()
+        nextTrackPreResolveJob = null
         sourceRecoveryJob?.cancel()
         sourceRecoveryJob = null
         sourceRecoveryAttempts = 0
@@ -2273,6 +2278,8 @@ class MusicService : MediaLibraryService(),
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         if (isRefreshingPlaybackSource) return
+        nextTrackPreResolveJob?.cancel()
+        nextTrackPreResolveJob = null
         mediaItem?.metadata?.let { mediaUriProvider.rememberTrack(it, mediaItem.mediaId) }
         playbackFailures.onMediaItemTransition(mediaItem?.queueEntryId ?: mediaItem?.mediaId, reason)
         if (mediaItem?.mediaId != qualityMediaId) resetCurrentQualityState(mediaItem?.mediaId)

@@ -5,6 +5,9 @@ import com.ljyh.mei.playback.playbackQualityFallbacks
 import com.ljyh.mei.source.api.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -137,9 +140,119 @@ class PlaybackResolver(
         var hydrationFailure: SourceException? = null
         var originalUnavailable = false
         if (original == null) attempts += ResolutionAttempt(ProviderInstanceId(track.ref.providerId), track.ref, SourceErrorCode.MISSING_PROVIDER)
-        for ((provider, alternate) in originalProviders.map { it to false } + alternateProviders.map { it to true }) {
-            if (alternate && !originalUnavailable) continue
+        val plan = originalProviders.map { it to false } + alternateProviders.map { it to true }
+        var planIndex = 0
+        while (planIndex < plan.size) {
+            val (provider, alternate) = plan[planIndex]
+            if (alternate && !originalUnavailable) {
+                planIndex++
+                continue
+            }
             ensureCurrent(version)
+
+            // When multiple playback-only (LX) sources are enabled in fallback order, race them
+            // concurrently (up to 3 at a time) so the fastest working source starts playback immediately
+            // instead of blocking sequentially on dead/slow scripts.
+            val isDirectLx: (Pair<MusicProvider, Boolean>) -> Boolean = { (p, alt) ->
+                !alt && p !== original && (p as? OriginalTrackPlaybackCapability)?.originalTrackPlaybackOnly == true
+            }
+            if (isDirectLx(plan[planIndex])) {
+                var endIndex = planIndex
+                while (endIndex < plan.size && isDirectLx(plan[endIndex])) endIndex++
+                val batchSize = endIndex - planIndex
+                if (batchSize > 1) {
+                    val directProviders = plan.subList(planIndex, endIndex).map { it.first }
+                    val needsMetadata = track.title.isBlank() || track.durationMs <= 0 || track.artists.isEmpty()
+                    val matchOrigin = if (needsMetadata) {
+                        if (hydratedTrack == null && hydrationFailure == null) {
+                            try {
+                                hydratedTrack = (original as? CatalogCapability)?.getTrack(track.ref)
+                                    ?.takeIf { it.ref == track.ref } ?: track
+                            } catch (error: SourceException) {
+                                hydrationFailure = error
+                            }
+                        }
+                        if (track.durationMs <= 0) hydrationFailure?.let { throw it }
+                        hydratedTrack ?: track
+                    } else track
+
+                    val racedWinner: PlaybackResolution? = directProviders.chunked(3).firstNotNullOfOrNull { chunk ->
+                        val chunkFailures = arrayOfNulls<ResolutionAttempt>(chunk.size)
+                        val chunkWinner = coroutineScope {
+                            val results = Channel<Triple<Int, ResolutionAttempt, Result<PlaybackResolution>>>(chunk.size)
+                            val jobs = chunk.mapIndexed { idx, lxProvider ->
+                                this.async {
+                                    val targetRef = TrackRef(lxProvider.id, TrackRefCodec.encode(matchOrigin.ref))
+                                    val outcome: Triple<Int, ResolutionAttempt, Result<PlaybackResolution>> = try {
+                                        withTimeout(attemptTimeoutMs) {
+                                            val directCap = lxProvider as OriginalTrackPlaybackCapability
+                                            val resource = directCap.resolveOriginalTrack(matchOrigin, quality) {
+                                                excluded.isEmpty() || audioResourceIdentity(lxProvider.instanceId, targetRef, it) !in excluded
+                                            }.copy(cachePolicy = CachePolicy.NO_STORE)
+                                            validateResource(lxProvider, resource)
+                                            if (audioResourceIdentity(lxProvider.instanceId, targetRef, resource) in excluded) {
+                                                throw SourceException(SourceErrorCode.UNAVAILABLE)
+                                            }
+                                            val successAttempt = ResolutionAttempt(lxProvider.instanceId, targetRef)
+                                            Triple(
+                                                idx,
+                                                successAttempt,
+                                                Result.success(
+                                                    PlaybackResolution(
+                                                        track.ref, targetRef, lxProvider.id, lxProvider.instanceId, resource,
+                                                        emptyList(), alternateVersion = false,
+                                                    ),
+                                                ),
+                                            )
+                                        }
+                                    } catch (cancelled: CancellationException) {
+                                        if (cancelled is TimeoutCancellationException) {
+                                            currentCoroutineContext().ensureActive()
+                                            val failure = SourceException(SourceErrorCode.TIMEOUT)
+                                            logResolutionFailure(lxProvider, targetRef, quality, failure)
+                                            Triple(idx, ResolutionAttempt(lxProvider.instanceId, targetRef, SourceErrorCode.TIMEOUT), Result.failure(failure))
+                                        } else throw cancelled
+                                    } catch (error: Exception) {
+                                        val failure = error as? SourceException ?: SourceException(SourceErrorCode.NETWORK)
+                                        logResolutionFailure(lxProvider, targetRef, quality, failure)
+                                        Triple(idx, ResolutionAttempt(lxProvider.instanceId, targetRef, failure.code), Result.failure(failure))
+                                    }
+                                    results.send(outcome)
+                                }
+                            }
+                            var winner: PlaybackResolution? = null
+                            repeat(chunk.size) {
+                                val (idx, attempt, res) = results.receive()
+                                val found = res.getOrNull()
+                                if (found != null) {
+                                    val priorFailures = (0 until idx).mapNotNull { chunkFailures[it] }
+                                    winner = found.copy(attempts = attempts + priorFailures + attempt)
+                                    jobs.forEach { it.cancel() }
+                                    return@coroutineScope winner
+                                } else {
+                                    chunkFailures[idx] = attempt
+                                    val failure = res.exceptionOrNull() as? SourceException ?: SourceException(SourceErrorCode.UNAVAILABLE)
+                                    lastFailure = failure
+                                    if (failure.code == SourceErrorCode.PERMISSION_DENIED ||
+                                        failure.code == SourceErrorCode.PLUGIN && configurationFailure == null
+                                    ) {
+                                        configurationFailure = failure
+                                    }
+                                }
+                            }
+                            winner
+                        }
+                        if (chunkWinner == null) {
+                            chunkFailures.filterNotNull().forEach { attempts += it }
+                        }
+                        chunkWinner
+                    }
+                    if (racedWinner != null) return racedWinner
+                    planIndex = endIndex
+                    continue
+                }
+            }
+            planIndex++
             var candidate: Track? = null
             try {
                 return withTimeout(attemptTimeoutMs) {

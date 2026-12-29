@@ -343,6 +343,9 @@
         startNext(input) {
             if (!started || typeof globalThis.__meiloxFormatNext !== "function") throw failure("PLUGIN");
             if (typeof input === "string") input = parseJson(input);
+            for (const call of requests.values()) {
+                try { call.reject(failure("CANCELLED")); } catch (_) {}
+            }
             requests.clear();
             timers.clear();
             cancelled.length = 0;
@@ -356,6 +359,9 @@
             Promise.resolve().then(() => globalThis.__meiloxFormatNext(input)).then(
                 value => { if (!result) result = {result: value ?? null}; }, fail
             );
+        },
+        isCleanIdle() {
+            return requests.size === 0 && timers.size === 0 ? "true" : "false";
         },
         resume(id, response) {
             const call = requests.get(id);

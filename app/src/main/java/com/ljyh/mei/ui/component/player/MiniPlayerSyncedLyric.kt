@@ -9,13 +9,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -31,7 +26,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -111,8 +109,8 @@ internal fun findActiveMiniLyric(cues: List<MiniLyricCue>, positionMs: Long): Pa
 }
 
 /**
- * Single-pass custom layout that pairs MiniPlayerTitles with a zero-polling synced lyric line
- * in the middle empty space of the MiniPlayer when playing and wide enough.
+ * Single-pass custom layout that measures MiniPlayerTitles tightly to its actual text width
+ * so the synced lyric fills the entire middle region cleanly (no vertical bar, larger readable text).
  */
 @OptIn(UnstableApi::class)
 @Composable
@@ -168,7 +166,6 @@ internal fun MiniTitleAndLyricSlot(
 
     LifecycleStartedEffect(player, cues, shouldTrack, isTransitioning, resyncToken) {
         if (!shouldTrack) {
-            // Freeze the displayed line during sheet morph so snapshot doesn't flicker; clear otherwise.
             if (!isTransitioning) activeLine = null
             return@LifecycleStartedEffect
         }
@@ -184,31 +181,51 @@ internal fun MiniTitleAndLyricSlot(
         }
     }
 
+    // Measure actual title/artist natural text width once per track so short titles ("小半/陈粒")
+    // do not reserve 44% empty space and the lyric fills the entire middle region seamlessly.
+    val baseStyle = LocalTextStyle.current
+    val titleStyle = remember(baseStyle) {
+        baseStyle.copy(fontSize = 13.sp, letterSpacing = 0.sp, fontWeight = FontWeight.SemiBold)
+    }
+    val artistStyle = remember(baseStyle) {
+        baseStyle.copy(fontSize = 11.sp)
+    }
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val titleText = mediaMetadata?.title.orEmpty()
+    val artistText = remember(mediaMetadata) { mediaMetadata?.artists?.joinToString { it.name }.orEmpty() }
+    val naturalTitleWidthPx = remember(titleText, artistText, titleStyle, artistStyle, density) {
+        if (titleText.isEmpty() && artistText.isEmpty()) 0
+        else {
+            val tWidth = if (titleText.isNotEmpty()) {
+                textMeasurer.measure(titleText, style = titleStyle, maxLines = 1, softWrap = false).size.width
+            } else 0
+            val aWidth = if (artistText.isNotEmpty()) {
+                textMeasurer.measure(artistText, style = artistStyle, maxLines = 1, softWrap = false).size.width
+            } else 0
+            maxOf(tWidth, aWidth) + with(density) { 8.dp.roundToPx() }
+        }
+    }
+
     val displayedLine = activeLine
-    val lyricColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f)
-    val dividerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)
-    val lyricStyle = LocalTextStyle.current.copy(
-        fontSize = 11.5.sp,
-        letterSpacing = 0.sp,
-        fontWeight = FontWeight.Normal,
-    )
+    val lyricColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.80f)
+    val lyricStyle = remember(baseStyle) {
+        baseStyle.copy(
+            fontSize = 13.5.sp,
+            letterSpacing = 0.sp,
+            fontWeight = FontWeight.Medium,
+        )
+    }
 
     Layout(
         modifier = modifier,
         content = {
             Box { titlesContent() }
             if (displayedLine != null) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                Box(
                     modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .width(1.dp)
-                            .height(14.dp)
-                            .background(dividerColor),
-                    )
-                    Spacer(Modifier.width(8.dp))
                     AnimatedContent(
                         targetState = displayedLine,
                         transitionSpec = {
@@ -217,7 +234,7 @@ internal fun MiniTitleAndLyricSlot(
                                 .using(SizeTransform(clip = false))
                         },
                         label = "MiniPlayerLyric",
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                     ) { line ->
                         Text(
                             text = line,
@@ -226,6 +243,8 @@ internal fun MiniTitleAndLyricSlot(
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
@@ -233,9 +252,9 @@ internal fun MiniTitleAndLyricSlot(
         },
     ) { measurables, constraints ->
         val maxWidth = constraints.maxWidth
-        val minWidthForLyric = 176.dp.roundToPx()
+        val minWidthForLyric = 160.dp.roundToPx()
         val gapPx = 8.dp.roundToPx()
-        val minLyricWidth = 64.dp.roundToPx()
+        val minLyricWidth = 72.dp.roundToPx()
 
         if (measurables.size < 2 || maxWidth < minWidthForLyric) {
             val titlesPlaceable = measurables[0].measure(constraints.copy(minWidth = 0))
@@ -245,19 +264,20 @@ internal fun MiniTitleAndLyricSlot(
             }
         }
 
-        val maxTitlesWidth = (maxWidth - gapPx - minLyricWidth)
-            .coerceAtMost(maxOf(80.dp.roundToPx(), (maxWidth * 0.44f).toInt()))
+        val maxTitlesCap = (maxWidth - gapPx - minLyricWidth)
+            .coerceAtMost((maxWidth * 0.36f).toInt().coerceAtLeast(64.dp.roundToPx()))
             .coerceAtLeast(0)
+        val desiredTitlesWidth = naturalTitleWidthPx
+            .coerceIn(40.dp.roundToPx().coerceAtMost(maxTitlesCap), maxTitlesCap)
         val titlesPlaceable = measurables[0].measure(
             Constraints(
                 minWidth = 0,
-                maxWidth = maxTitlesWidth,
+                maxWidth = desiredTitlesWidth,
                 minHeight = 0,
                 maxHeight = constraints.maxHeight,
             ),
         )
         val remainingWidth = (maxWidth - titlesPlaceable.width - gapPx).coerceAtLeast(minLyricWidth)
-
         val lyricPlaceable = measurables[1].measure(
             Constraints(
                 minWidth = remainingWidth,

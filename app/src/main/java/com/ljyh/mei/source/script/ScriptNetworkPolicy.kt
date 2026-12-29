@@ -63,17 +63,20 @@ class ScriptNetworkPolicy(
         maxRequests = AUDIO_CONCURRENCY
         maxRequestsPerHost = AUDIO_CONCURRENCY
     }
+    private val unhealthyLxOrigins = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private data class InitialHost(val value: String)
     private class MissingDomain(val host: String, val redirect: Boolean = false) :
         SourceException(SourceErrorCode.PERMISSION_DENIED, "Source domain needs approval")
 
     val client: OkHttpClient = OkHttpClient.Builder()
         .dispatcher(Dispatcher().apply {
-            maxRequests = if (allowUnrestrictedCompatibilityNetwork) 8 else API_CONCURRENCY
+            maxRequests = if (allowUnrestrictedCompatibilityNetwork) 16 else API_CONCURRENCY
             maxRequestsPerHost = if (allowUnrestrictedCompatibilityNetwork) 8 else API_CONCURRENCY
         })
-        .connectTimeout(8, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS)
-        .writeTimeout(10, TimeUnit.SECONDS).callTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(if (allowUnrestrictedCompatibilityNetwork) 2_000L else 8_000L, TimeUnit.MILLISECONDS)
+        .readTimeout(if (allowUnrestrictedCompatibilityNetwork) 3_000L else 10_000L, TimeUnit.MILLISECONDS)
+        .writeTimeout(if (allowUnrestrictedCompatibilityNetwork) 3_000L else 10_000L, TimeUnit.MILLISECONDS)
+        .callTimeout(if (allowUnrestrictedCompatibilityNetwork) 3_500L else 15_000L, TimeUnit.MILLISECONDS)
         .followRedirects(true).followSslRedirects(!strictRedirects || allowUnrestrictedCompatibilityNetwork).retryOnConnectionFailure(false)
         .proxy(java.net.Proxy.NO_PROXY)
         .apply {
@@ -303,6 +306,17 @@ class ScriptNetworkPolicy(
         val rawUrl = request.get("url")?.asString ?: denied()
         val targetUrl = if (strictRedirects && !allowUnrestrictedCompatibilityNetwork) compatibilityUrl(rawUrl) else rawUrl
         val url = validateTransportUrl(targetUrl, requireGrantedHost = true)
+        val lxOriginKey = if (allowUnrestrictedCompatibilityNetwork) "${url.scheme}://${url.host}:${url.port}" else null
+        if (lxOriginKey != null) {
+            val blockedUntil = unhealthyLxOrigins[lxOriginKey]
+            if (blockedUntil != null) {
+                if (System.currentTimeMillis() < blockedUntil) {
+                    throw SourceException(SourceErrorCode.NETWORK, "Skipped recently unreachable LX origin")
+                } else {
+                    unhealthyLxOrigins.remove(lxOriginKey, blockedUntil)
+                }
+            }
+        }
         val method = request.get("method")?.asString?.uppercase() ?: "GET"
         if (method !in setOf("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD")) denied()
         val headers = request.getAsJsonObject("headers")?.entrySet()?.associate { it.key to it.value.asString }.orEmpty()
@@ -337,24 +351,34 @@ class ScriptNetworkPolicy(
         }
         val original = builder.build()
         val (outgoing, sent) = cookieScope?.attach(original) ?: (original to 0)
-        return exchange(requestClient.newCall(outgoing), ensureCurrent) { response, guard ->
-            responsePayload(response, responseEncoding).apply {
-                if (sdkName == null && method in setOf("GET", "HEAD") && request.get("includeFinalUrl")?.asBoolean == true) {
-                    val finalUrl = validateTransportUrl(response.request.url.toString(), requireGrantedHost = true)
-                    addProperty("finalUrl", finalUrl.toString())
-                }
-                if (cookieScope != null) {
-                    guard()
-                    addProperty("flowCookiesSent", sent)
-                    addProperty("flowCookiesSaved", cookieScope.save(response.request.url, response.headers))
+        return try {
+            exchange(requestClient.newCall(outgoing), ensureCurrent) { response, guard ->
+                if (lxOriginKey != null) unhealthyLxOrigins.remove(lxOriginKey)
+                responsePayload(response, responseEncoding).apply {
+                    if (sdkName == null && method in setOf("GET", "HEAD") && request.get("includeFinalUrl")?.asBoolean == true) {
+                        val finalUrl = validateTransportUrl(response.request.url.toString(), requireGrantedHost = true)
+                        addProperty("finalUrl", finalUrl.toString())
+                    }
+                    if (cookieScope != null) {
+                        guard()
+                        addProperty("flowCookiesSent", sent)
+                        addProperty("flowCookiesSaved", cookieScope.save(response.request.url, response.headers))
+                    }
                 }
             }
+        } catch (error: SourceException) {
+            if (lxOriginKey != null && error.code in setOf(SourceErrorCode.TIMEOUT, SourceErrorCode.NETWORK)) {
+                if (unhealthyLxOrigins.size >= 128) unhealthyLxOrigins.clear()
+                unhealthyLxOrigins[lxOriginKey] = System.currentTimeMillis() + 45_000L
+            }
+            throw error
         }
     }
 
     /** The deadline includes admission, OkHttp dispatch, SDK work and consuming the body. */
     private suspend fun <T> networkDeadline(ensureCurrent: () -> Unit, block: suspend () -> T): T = try {
-        withTimeout(REQUEST_TIMEOUT_MS) { block() }
+        val timeoutMs = if (allowUnrestrictedCompatibilityNetwork) 4_000L else REQUEST_TIMEOUT_MS
+        withTimeout(timeoutMs) { block() }
     } catch (_: TimeoutCancellationException) {
         currentCoroutineContext().ensureActive()
         ensureCurrent()

@@ -856,9 +856,16 @@ internal class ScriptMusicProvider(
     }
 
     private suspend fun lxPlaybackQualities(): Map<String, Set<String>> = lxCapabilitiesLock.withLock {
-        lxCapabilities ?: compatibilityCall("inspect", JsonObject()).asJsonObject.getAsJsonObject("qualities")
-            .entrySet().associate { (platform, levels) -> platform to levels.asJsonArray.map { it.asString }.toSet() }
-            .also { lxCapabilities = it }
+        lxCapabilities ?: run {
+            val declaredPlatforms = manifest.compatibilityPlatforms?.takeIf { it.isNotEmpty() }
+            if (declaredPlatforms != null) {
+                val defaultTiers = setOf("128k", "320k", "flac", "flac24bit")
+                declaredPlatforms.associateWith { defaultTiers }
+            } else {
+                compatibilityCall("inspect", JsonObject()).asJsonObject.getAsJsonObject("qualities")
+                    .entrySet().associate { (platform, levels) -> platform to levels.asJsonArray.map { it.asString }.toSet() }
+            }
+        }.also { lxCapabilities = it }
     }
 
     override fun supportsOriginalTrack(ref: TrackRef): Boolean = originalTrackPlaybackOnly && when (ref.providerId) {
@@ -911,15 +918,20 @@ internal class ScriptMusicProvider(
         val capabilities = lxPlaybackQualities()
         val origin = if (track.ref.providerId == ProviderIds.NETEASE) "wy" else "tx"
         val rememberedPlatform = synchronized(lxCacheLock) { lxWinningPlatform[trackKey] }
+        val platformPriority = listOf("wy", "tx", "kw", "kg", "mg")
         val orderedPlatforms = buildList {
             if (rememberedPlatform != null && rememberedPlatform in capabilities) add(rememberedPlatform)
             if (origin in capabilities && origin !in this) add(origin)
+            platformPriority.forEach { if (it in capabilities && it !in this) add(it) }
             capabilities.keys.forEach { if (it !in this) add(it) }
         }
         val attemptedUrls = mutableSetOf<String>()
+        val triedPairs = mutableSetOf<Pair<String, String>>()
         var failure: SourceException? = null
 
         suspend fun tryResolve(platform: String, candidate: JsonObject, quality: String): AudioResource? {
+            if (quality !in capabilities.getValue(platform)) return null
+            if (!triedPairs.add(platform to quality)) return null
             if (platform == "kg" && candidate.getAsJsonObject("_types")?.has(quality) != true) return null
             return try {
                 val result = compatibilityCall("playback.resolve", JsonObject().apply {
@@ -956,7 +968,7 @@ internal class ScriptMusicProvider(
             }
         }
 
-        // Fast path: try the primary/remembered platform at the exact requested quality first (0ms catalog for wy).
+        // Phase 1 (0ms catalog for wy): try primary/remembered platform at requested quality first.
         val firstPlatform = orderedPlatforms.firstOrNull()
         val firstCandidates = if (firstPlatform != null) {
             try { LxPlaybackCatalog.candidates(track, firstPlatform) }
@@ -965,37 +977,60 @@ internal class ScriptMusicProvider(
                 emptyList()
             }
         } else emptyList()
+        val topQuality = levels.first()
         if (firstPlatform != null && firstCandidates.isNotEmpty()) {
-            val firstQualities = levels.filter { it in capabilities.getValue(firstPlatform) }
-            val topQuality = firstQualities.firstOrNull()
-            if (topQuality != null) {
-                for (candidate in firstCandidates) {
-                    tryResolve(firstPlatform, candidate, topQuality)?.let { return@validated it }
-                }
+            for (candidate in firstCandidates) {
+                tryResolve(firstPlatform, candidate, topQuality)?.let { return@validated it }
             }
+            // If primary platform is wy/tx (0ms catalog), also try its immediate next quality tier
+            // only if there are no other platforms; otherwise race cross-platform topQuality first.
         }
 
-        // Fetch remaining fallback platform candidates in parallel so cross-platform lookup doesn't stack timeouts.
+        // Phase 2: stream cross-platform candidates as EACH platform finishes (never block 3s on Migu!).
         val otherPlatforms = orderedPlatforms.drop(1).filter { p -> levels.any { it in capabilities.getValue(p) } }
-        val otherCandidatesMap = if (otherPlatforms.isNotEmpty()) {
-            kotlinx.coroutines.coroutineScope {
-                otherPlatforms.map { platform ->
+        val resolvedCandidates = mutableMapOf<String, List<JsonObject>>()
+        if (firstPlatform != null) resolvedCandidates[firstPlatform] = firstCandidates
+
+        if (otherPlatforms.isNotEmpty()) {
+            val winner: AudioResource? = kotlinx.coroutines.coroutineScope {
+                val channel = kotlinx.coroutines.channels.Channel<Pair<String, List<JsonObject>>>(otherPlatforms.size)
+                val lookupJobs = otherPlatforms.map { platform ->
                     this.async {
-                        platform to try { LxPlaybackCatalog.candidates(track, platform) }
+                        val list = try { LxPlaybackCatalog.candidates(track, platform) }
                         catch (error: SourceException) {
                             if (failure == null) failure = error
                             emptyList()
                         }
+                        channel.send(platform to list)
                     }
-                }.map { it.await() }.toMap()
+                }
+                var found: AudioResource? = null
+                repeat(otherPlatforms.size) {
+                    val (platform, candidates) = channel.receive()
+                    resolvedCandidates[platform] = candidates
+                    if (found == null && candidates.isNotEmpty()) {
+                        for (candidate in candidates) {
+                            val res = tryResolve(platform, candidate, topQuality)
+                            if (res != null) {
+                                found = res
+                                break
+                            }
+                        }
+                    }
+                    if (found != null) {
+                        lookupJobs.forEach { it.cancel() }
+                        return@coroutineScope found
+                    }
+                }
+                found
             }
-        } else emptyMap()
+            if (winner != null) return@validated winner
+        }
 
-        // Try highest requested quality across all platforms first, then fall down quality tiers.
-        for (quality in levels) {
+        // Phase 3: fall down quality tiers across all platforms using already-fetched candidates.
+        for (quality in levels.drop(1)) {
             for (platform in orderedPlatforms) {
-                if (quality !in capabilities.getValue(platform)) continue
-                val candidates = if (platform == firstPlatform) firstCandidates else otherCandidatesMap[platform].orEmpty()
+                val candidates = resolvedCandidates[platform].orEmpty()
                 for (candidate in candidates) {
                     tryResolve(platform, candidate, quality)?.let { return@validated it }
                 }
