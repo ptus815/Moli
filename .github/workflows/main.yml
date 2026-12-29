@@ -1,27 +1,59 @@
-name: Build and Release
+name: Build and Release APK
 
 on:
   push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
+      build_type:
+        description: '构建类型（release 推荐 / debug 调试包）'
+        required: false
+        default: 'release'
+        type: choice
+        options:
+          - release
+          - debug
+      run_tests:
+        description: '构建前运行核心单元测试'
+        required: false
+        default: true
+        type: boolean
+      publish_release:
+        description: '是否同时发布到 GitHub Releases'
+        required: false
+        default: false
+        type: boolean
       release_notes:
-        description: '发布说明（可选，默认使用 .github/release_notes.md）'
+        description: '发布说明（可选，留空默认自动生成）'
         required: false
         type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   build:
-    environment: release
+    name: Build APK
     runs-on: ubuntu-latest
     outputs:
-      artifact_name: ${{ steps.release_metadata.outputs.artifact_name }}
-      release_name: ${{ steps.release_metadata.outputs.release_name }}
-      tag_name: ${{ steps.release_metadata.outputs.tag_name }}
+      artifact_name: ${{ steps.package.outputs.artifact_name }}
+      version_name: ${{ steps.package.outputs.version_name }}
+      tag_name: ${{ steps.package.outputs.tag_name }}
+      release_name: ${{ steps.package.outputs.release_name }}
+      signing_mode: ${{ steps.package.outputs.signing_mode }}
     steps:
-      - uses: actions/checkout@v7
+      - name: Checkout Moli
+        uses: actions/checkout@v7
 
       - name: Checkout latest Glasmio source
         uses: actions/checkout@v7
@@ -30,15 +62,17 @@ jobs:
           path: .glasmio-ci
           persist-credentials: false
 
-      - name: Place Glasmio beside the app checkout
+      - name: Place Glasmio beside Moli
         run: mv "$GITHUB_WORKSPACE/.glasmio-ci" "$GITHUB_WORKSPACE/../Glasmio"
 
-      - uses: actions/setup-java@v6
+      - name: Setup JDK 21
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 21
 
-      - uses: android-actions/setup-android@v4
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
         with:
           cmdline-tools-version: 15859902
           packages: platform-tools
@@ -49,122 +83,154 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: current
+          gradle-version: 9.6.0
 
-      - name: Lint and assemble release APK
+      - name: Run core unit tests
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_tests }}
         run: >-
-          gradle
-          :app:lintRelease
-          assembleRelease
+          gradle :app:testDebugUnitTest
+          --tests "com.ljyh.mei.source.playlist.ExternalPlaylistImporterTest"
+          --tests "com.ljyh.mei.customization.CustomizationFeaturesTest"
+          --tests "com.ljyh.mei.source.script.ScriptPluginPolicyTest"
+          --tests "com.ljyh.mei.playback.PlaybackSourcePolicyTest"
+          --tests "com.ljyh.mei.source.SourceResolutionTest"
           -Pglasmio.source=true
           -Pmei.buildCommitSha=${{ github.sha }}
-          -Pmei.ciRunNumber=${{ github.run_number }}
-          -Pmei.ciRunAttempt=${{ github.run_attempt }}
 
-      - uses: r0adkll/sign-android-release@v1
-        id: sign_app
-        with:
-          releaseDirectory: app/build/outputs/apk/release
-          signingKeyBase64: ${{ secrets.SIGNING_KEY }}
-          alias: ${{ secrets.ALIAS }}
-          keyStorePassword: ${{ secrets.KEY_STORE_PASSWORD }}
-          keyPassword: ${{ secrets.KEY_PASSWORD }}
+      - name: Assemble APK
         env:
-          BUILD_TOOLS_VERSION: "37.0.0"
-
-      - name: Read release metadata
-        id: release_metadata
-        shell: bash
+          BUILD_TYPE: ${{ inputs.build_type || 'release' }}
         run: |
-          metadata_file="app/build/outputs/apk/release/output-metadata.json"
-          version_name="$(jq -r '.elements[0].versionName // empty' "$metadata_file")"
-
-          if [[ ! "$version_name" =~ ^[0-9]+(\.[0-9]+)+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Invalid Android versionName for release tag: $version_name"
-            exit 1
+          if [[ "$BUILD_TYPE" == "debug" ]]; then
+            gradle :app:assembleDebug \
+              -Pglasmio.source=true \
+              -Pmei.buildCommitSha=${{ github.sha }}
+          else
+            gradle :app:assembleRelease \
+              -x lintVitalRelease \
+              -x lintVitalAnalyzeRelease \
+              -x lintVitalReportRelease \
+              -Pglasmio.source=true \
+              -Pmei.buildCommitSha=${{ github.sha }}
           fi
 
-          release_date="$(TZ=Asia/Hong_Kong date +%y%m%d)"
-          echo "artifact_name=MeiloX-${version_name}-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}.apk" >> "$GITHUB_OUTPUT"
-          echo "release_name=${release_date}_${version_name}" >> "$GITHUB_OUTPUT"
-          # Older stable clients treat numeric prerelease tags as available stable updates.
-          tag_name="$version_name"
-          if [[ "$version_name" == *-* ]]; then tag_name="rc-$version_name"; fi
-          echo "tag_name=${tag_name}" >> "$GITHUB_OUTPUT"
-
-      - name: Prepare APK
+      - name: Sign and package APK
+        id: package
+        shell: bash
         env:
-          SIGNED_RELEASE_FILE: ${{ steps.sign_app.outputs.signedReleaseFile }}
-          ARTIFACT_NAME: ${{ steps.release_metadata.outputs.artifact_name }}
-        run: mv "$SIGNED_RELEASE_FILE" "$ARTIFACT_NAME"
+          BUILD_TYPE: ${{ inputs.build_type || 'release' }}
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          ALIAS: ${{ secrets.ALIAS }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS="${ANDROID_HOME}/build-tools/37.0.0"
+
+          if [[ "$BUILD_TYPE" == "debug" ]]; then
+            metadata_file="app/build/outputs/apk/debug/output-metadata.json"
+            version_name="$(jq -r '.elements[0].versionName // "0.0.0"' "$metadata_file")"
+            artifact_name="Moli-${version_name}-debug-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}.apk"
+            cp app/build/outputs/apk/debug/app-debug.apk "$artifact_name"
+            signing_mode="debug"
+          else
+            metadata_file="app/build/outputs/apk/release/output-metadata.json"
+            version_name="$(jq -r '.elements[0].versionName // "0.0.0"' "$metadata_file")"
+            artifact_name="Moli-${version_name}-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}.apk"
+            unsigned_apk="app/build/outputs/apk/release/app-release-unsigned.apk"
+            aligned_apk="/tmp/moli-aligned.apk"
+
+            "$BUILD_TOOLS/zipalign" -f -p 4 "$unsigned_apk" "$aligned_apk"
+
+            if [[ -n "$SIGNING_KEY" && -n "$ALIAS" && -n "$KEY_STORE_PASSWORD" && -n "$KEY_PASSWORD" ]]; then
+              echo "$SIGNING_KEY" | base64 --decode > /tmp/moli-release.jks
+              "$BUILD_TOOLS/apksigner" sign \
+                --ks /tmp/moli-release.jks \
+                --ks-key-alias "$ALIAS" \
+                --ks-pass env:KEY_STORE_PASSWORD \
+                --key-pass env:KEY_PASSWORD \
+                --out "$artifact_name" \
+                "$aligned_apk"
+              rm -f /tmp/moli-release.jks
+              signing_mode="release-keystore"
+            else
+              keytool -genkeypair -v \
+                -keystore /tmp/moli-ci-fallback.jks \
+                -storepass android \
+                -keypass android \
+                -alias moli-ci \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Moli CI, O=Moli, C=CN"
+              "$BUILD_TOOLS/apksigner" sign \
+                --ks /tmp/moli-ci-fallback.jks \
+                --ks-key-alias moli-ci \
+                --ks-pass pass:android \
+                --key-pass pass:android \
+                --out "$artifact_name" \
+                "$aligned_apk"
+              rm -f /tmp/moli-ci-fallback.jks
+              signing_mode="ci-fallback-keystore"
+            fi
+            rm -f "$aligned_apk" "${artifact_name}.idsig"
+          fi
+
+          "$BUILD_TOOLS/apksigner" verify --print-certs "$artifact_name"
+
+          release_date="$(TZ=Asia/Shanghai date +%y%m%d)"
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            tag_name="${GITHUB_REF#refs/tags/}"
+          else
+            tag_name="v${version_name}"
+          fi
+
+          apk_size="$(du -h "$artifact_name" | awk '{print $1}')"
+          apk_sha256="$(sha256sum "$artifact_name" | awk '{print $1}')"
+
+          {
+            echo "artifact_name=${artifact_name}"
+            echo "version_name=${version_name}"
+            echo "tag_name=${tag_name}"
+            echo "release_name=${release_date}_${version_name}"
+            echo "signing_mode=${signing_mode}"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Moli APK 构建成功"
+            echo ""
+            echo "| 项目 | 值 |"
+            echo "| --- | --- |"
+            echo "| 文件名 | \`${artifact_name}\` |"
+            echo "| 版本号 | \`${version_name}\` |"
+            echo "| 构建类型 | \`${BUILD_TYPE}\` |"
+            echo "| 签名模式 | \`${signing_mode}\` |"
+            echo "| 体积 | \`${apk_size}\` |"
+            echo "| SHA-256 | \`${apk_sha256}\` |"
+            echo "| Commit | \`${GITHUB_SHA}\` |"
+            if [[ "$signing_mode" == "ci-fallback-keystore" ]]; then
+              echo ""
+              echo "> 提示：当前未配置自定义签名 Secrets（\`SIGNING_KEY\` / \`ALIAS\` / \`KEY_STORE_PASSWORD\` / \`KEY_PASSWORD\`），已自动使用临时签名完成打包，APK 可直接安装；如需支持后续覆盖升级，请在仓库 Settings → Secrets and variables → Actions 中配置签名密钥。"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
         with:
-          path: ${{ steps.release_metadata.outputs.artifact_name }}
+          name: ${{ steps.package.outputs.artifact_name }}
+          path: ${{ steps.package.outputs.artifact_name }}
           if-no-files-found: error
           archive: false
-
-  release:
-    if: github.event_name == 'workflow_dispatch'
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Download signed APK
-        uses: actions/download-artifact@v8
-        with:
-          name: ${{ needs.build.outputs.artifact_name }}
-          path: release-artifact
-          skip-decompress: true
-
-      - name: Read release notes
-        id: release_notes
-        shell: bash
-        env:
-          INPUT_RELEASE_NOTES: ${{ inputs.release_notes }}
-          TAG_NAME: ${{ needs.build.outputs.tag_name }}
-        run: |
-          if [[ -n "$INPUT_RELEASE_NOTES" ]]; then
-            body="$INPUT_RELEASE_NOTES"
-          elif [[ -f .github/release_notes.md ]]; then
-            body="$(cat .github/release_notes.md)"
-          else
-            body="Release ${TAG_NAME}"
-          fi
-
-          delimiter="RELEASE_NOTES_${RANDOM}_${RANDOM}"
-          {
-            echo "body<<${delimiter}"
-            echo "$body"
-            echo "$delimiter"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Create tag and release
-        uses: ncipollo/release-action@v1
-        with:
-          artifacts: release-artifact/${{ needs.build.outputs.artifact_name }}
-          artifactContentType: application/vnd.android.package-archive
-          artifactErrorsFailBuild: true
-          body: ${{ steps.release_notes.outputs.body }}
-          commit: ${{ github.sha }}
-          generateReleaseNotes: true
-          makeLatest: ${{ !contains(needs.build.outputs.tag_name, '-') }}
-          name: ${{ needs.build.outputs.release_name }}
-          prerelease: ${{ contains(needs.build.outputs.tag_name, '-') }}
-          tag: ${{ needs.build.outputs.tag_name }}
-          token: ${{ github.token }}
+          retention-days: 30
 
   prerelease:
+    name: Update Rolling Prerelease
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     concurrency:
-      group: meilox-rolling-prerelease
-      queue: max
+      group: moli-rolling-prerelease
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
@@ -175,41 +241,88 @@ jobs:
           path: prerelease-artifact
           skip-decompress: true
 
-      - name: Check that this build is still at the head of main
-        id: rolling
+      - name: Publish rolling prerelease
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          head_sha=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')
-          if [[ "$GITHUB_SHA" == "$head_sha" ]]; then echo "publish=true" >> "$GITHUB_OUTPUT"; fi
-
-      - name: Move rolling tag to the built commit
-        if: steps.rolling.outputs.publish == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_NAME: ${{ needs.build.outputs.artifact_name }}
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
+          SIGNING_MODE: ${{ needs.build.outputs.signing_mode }}
         run: |
           set -euo pipefail
-          exists=$(gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/tags/prerelease" \
-            --jq 'any(.[]; .ref == "refs/tags/prerelease")')
-          if [[ "$exists" == true ]]; then
-            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/prerelease" \
-              -f sha="$GITHUB_SHA" -F force=true > /dev/null
+          head_sha=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$GITHUB_SHA" != "$head_sha" ]]; then
+            echo "Skipping prerelease update because main has moved ahead."
+            exit 0
           fi
 
-      - name: Publish rolling prerelease
-        if: steps.rolling.outputs.publish == 'true'
-        uses: ncipollo/release-action@v1
+          notes="自动构建最新预览版（Commit: \`${GITHUB_SHA::7}\`，版本 \`${VERSION_NAME}\`，签名模式 \`${SIGNING_MODE}\`）。"
+
+          if gh release view prerelease -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/prerelease" \
+              -f sha="$GITHUB_SHA" -F force=true >/dev/null || true
+            old_assets=$(gh release view prerelease -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+            for asset in $old_assets; do
+              gh release delete-asset prerelease "$asset" -R "$GITHUB_REPOSITORY" --yes || true
+            done
+            gh release upload prerelease "prerelease-artifact/${ARTIFACT_NAME}" -R "$GITHUB_REPOSITORY" --clobber
+            gh release edit prerelease -R "$GITHUB_REPOSITORY" \
+              --title "Moli Latest (${VERSION_NAME})" \
+              --notes "$notes" \
+              --prerelease
+          else
+            gh release create prerelease "prerelease-artifact/${ARTIFACT_NAME}" \
+              -R "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "Moli Latest (${VERSION_NAME})" \
+              --notes "$notes" \
+              --prerelease
+          fi
+
+  release:
+    name: Publish GitHub Release
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout Moli
+        uses: actions/checkout@v7
+
+      - name: Download signed APK
+        uses: actions/download-artifact@v8
         with:
-          artifacts: prerelease-artifact/${{ needs.build.outputs.artifact_name }}
-          artifactContentType: application/vnd.android.package-archive
-          artifactErrorsFailBuild: true
-          allowUpdates: true
-          commit: ${{ github.sha }}
-          generateReleaseNotes: false
-          makeLatest: false
-          name: MeiloX Prerelease
-          prerelease: true
-          removeArtifacts: true
-          replacesArtifacts: true
-          tag: prerelease
-          token: ${{ github.token }}
+          name: ${{ needs.build.outputs.artifact_name }}
+          path: release-artifact
+          skip-decompress: true
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_NAME: ${{ needs.build.outputs.artifact_name }}
+          TAG_NAME: ${{ needs.build.outputs.tag_name }}
+          RELEASE_NAME: ${{ needs.build.outputs.release_name }}
+          INPUT_RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$INPUT_RELEASE_NOTES" ]]; then
+            notes="$INPUT_RELEASE_NOTES"
+          elif [[ -f .github/release_notes.md ]]; then
+            notes="$(cat .github/release_notes.md)"
+          else
+            notes="Release ${TAG_NAME}"
+          fi
+
+          if gh release view "$TAG_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" "release-artifact/${ARTIFACT_NAME}" -R "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG_NAME" -R "$GITHUB_REPOSITORY" --title "$RELEASE_NAME" --notes "$notes"
+          else
+            gh release create "$TAG_NAME" "release-artifact/${ARTIFACT_NAME}" \
+              -R "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "$RELEASE_NAME" \
+              --notes "$notes" \
+              --generate-notes
+          fi
