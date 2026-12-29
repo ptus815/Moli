@@ -419,10 +419,21 @@ class ScriptNetworkPolicy(
     internal fun responsePayload(response: Response, encoding: String): JsonObject = transport {
         if (encoding !in setOf("utf8", "base64")) denied()
         val responseBody = response.body.takeUnless { response.request.method == "HEAD" }
-        if (responseBody != null && responseBody.contentLength() > MAX_RESPONSE_BYTES) throw SourceResponseSizeException()
-        val source = responseBody?.source()
-        if (source != null && source.request(MAX_RESPONSE_BYTES + 1L)) throw SourceResponseSizeException()
-        val bytes = source?.readByteArray() ?: byteArrayOf()
+        val isCompatRangeProbe = allowUnrestrictedCompatibilityNetwork && response.request.header("Range") != null
+        val bytes = if (responseBody == null) {
+            byteArrayOf()
+        } else if (isCompatRangeProbe) {
+            val source = responseBody.source()
+            val cap = 65_536L
+            source.request(cap)
+            val available = minOf(source.buffer.size, cap).toInt()
+            if (available > 0) source.readByteArray(available.toLong()) else byteArrayOf()
+        } else {
+            if (responseBody.contentLength() > MAX_RESPONSE_BYTES) throw SourceResponseSizeException()
+            val source = responseBody.source()
+            if (source.request(MAX_RESPONSE_BYTES + 1L)) throw SourceResponseSizeException()
+            source.readByteArray()
+        }
         JsonObject().apply {
             addProperty("status", response.code)
             addProperty("statusText", response.message)

@@ -61,9 +61,20 @@
         return Buffer.from(result.toString(16).padStart(modulusBytes.length * 2, "0"), "hex");
     }
 
+    function safeRandomBytes(size) {
+        if (!Number.isInteger(size) || size < 0 || size > 65536) throw new Error("Invalid randomBytes size");
+        try {
+            return runtime.randomBytes(size);
+        } catch (_) {
+            const out = new Uint8Array(size);
+            for (let i = 0; i < size; i++) out[i] = Math.floor(Math.random() * 256);
+            return out;
+        }
+    }
+
     const crypto = Object.freeze({
         md5(value) { return cryptoJs.MD5(typeof value === "string" ? value : words(value)).toString(); },
-        randomBytes: runtime.randomBytes,
+        randomBytes: safeRandomBytes,
         aesEncrypt(value, mode, key, iv) {
             const normalizedMode = String(mode || "").toLowerCase();
             const keyBytes = Buffer.from(key);
@@ -92,6 +103,8 @@
             (Array.isArray(entry) ? entry : [entry]).map(item => encode(key, item)));
     }
 
+    const DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/69.0.3497.100 Safari/537.36";
+
     function request(url, options = {}, callback) {
         if (typeof options === "function") { callback = options; options = {}; }
         if (typeof callback !== "function") throw new TypeError("Expected a request callback");
@@ -107,11 +120,16 @@
         const setDefaultHeader = (name, value) => {
             if (!Object.keys(headers).some(key => key.toLowerCase() === name.toLowerCase())) headers[name] = value;
         };
-        setDefaultHeader("User-Agent", "Mozilla/5.0");
+        setDefaultHeader("User-Agent", DEFAULT_USER_AGENT);
+        setDefaultHeader("Accept", "application/json");
+        const method = String(options.method || "GET").toUpperCase();
+        const isBinary = options.binary === true;
         let body = options.body;
         let bodyEncoding;
-        if (options.formData) {
-            const boundary = "meilox-" + Buffer.from(runtime.randomBytes(16)).toString("hex");
+        if (method === "GET" || method === "HEAD") {
+            body = undefined;
+        } else if (options.formData) {
+            const boundary = "meilox-" + Buffer.from(safeRandomBytes(16)).toString("hex");
             body = pairs(options.formData, (key, value) => {
                 if (/[\r\n"\\]/.test(key) || !["string", "number", "boolean"].includes(typeof value)) throw new Error("Unsupported multipart field");
                 return `--${boundary}\r\nContent-Disposition: form-data; name="${key}"\r\n\r\n${value}\r\n`;
@@ -130,9 +148,9 @@
             body = JSON.stringify(body);
             setDefaultHeader("Content-Type", "application/json");
         }
-        const method = String(options.method || "GET").toUpperCase();
         const call = runtime.request({url: String(url), method,
             headers, body, bodyEncoding, timeout: options.timeout,
+            responseEncoding: isBinary ? "base64" : undefined,
             includeFinalUrl: method === "GET" || method === "HEAD"});
         let aborted = false;
         const abort = () => { aborted = true; call.abort(); };
@@ -140,15 +158,37 @@
         Object.defineProperty(abort, "aborted", {get: () => aborted});
         call.promise.then(response => {
             if (aborted) return;
-            let payload = response.body;
             const responseHeaders = Object.fromEntries(Object.entries(response.headers ?? {})
                 .map(([name, value]) => [name.toLowerCase(), value]));
-            const contentType = responseHeaders["content-type"];
-            // Some LX APIs return JSON objects and arrays as text/plain or omit Content-Type.
-            if (typeof payload === "string" && (/[+/]json\b/i.test(contentType || "") || /^\s*(?:\{|\[)/.test(payload))) {
-                try { payload = JSON.parse(payload.replace(/^\uFEFF/, "")); } catch (_) {}
+            let payload;
+            let raw;
+            let byteCount = 0;
+            if (isBinary) {
+                payload = Buffer.from(response.bodyBase64 || "", "base64");
+                raw = payload;
+                byteCount = payload.length;
+            } else {
+                raw = typeof response.body === "string" ? response.body : "";
+                byteCount = raw.length;
+                payload = raw;
+                const trimmed = raw.trim();
+                if (trimmed && (trimmed[0] === "{" || trimmed[0] === "[" || trimmed[0] === "\"")) {
+                    try { payload = JSON.parse(raw.replace(/^\uFEFF/, "")); } catch (_) {}
+                }
             }
-            callback(null, {statusCode: response.status, statusMessage: response.statusText ?? "", headers: responseHeaders, body: payload, finalUrl: response.finalUrl}, payload);
+            const statusCode = response.status;
+            const respObj = {
+                statusCode,
+                statusMessage: response.statusText ?? "",
+                headers: responseHeaders,
+                body: payload,
+                raw,
+                bytes: byteCount,
+                url: response.finalUrl ?? String(url),
+                finalUrl: response.finalUrl,
+                ok: statusCode >= 200 && statusCode < 300,
+            };
+            callback(null, respObj, payload);
         }, error => { if (!aborted) callback(error, null, null); });
         return abort;
     }
@@ -175,15 +215,40 @@
         return {properties, rawQualities};
     }
 
+    function buildOfficialMusicInfo(raw) {
+        if (!raw || typeof raw !== "object") return raw;
+        const songId = raw.meta?.songId ?? raw.songmid ?? raw.songId ?? raw.id;
+        const existingMeta = raw.meta && typeof raw.meta === "object" ? raw.meta : {};
+        const qualitys = existingMeta.qualitys ?? raw.qualitys ?? raw.types ?? [];
+        const _qualitys = existingMeta._qualitys ?? raw._qualitys ?? raw._types ?? {};
+        const meta = {
+            songId,
+            albumName: raw.albumName ?? "",
+            albumId: raw.albumId ?? "",
+            picUrl: raw.img ?? "",
+            qualitys,
+            _qualitys,
+            ...(raw.songId != null && raw.songId !== songId ? {id: raw.songId} : {}),
+            ...(raw.strMediaMid ? {strMediaMid: raw.strMediaMid} : {}),
+            ...(raw.albumMid ? {albumMid: raw.albumMid} : {}),
+            ...(raw.hash ? {hash: raw.hash} : {}),
+            ...(raw.copyrightId ? {copyrightId: raw.copyrightId} : {}),
+            ...existingMeta,
+        };
+        return {
+            id: raw.id ?? songId,
+            ...raw,
+            meta,
+        };
+    }
+
     async function resolveWithHandler(lx, handler, qualities, rawQualities, params) {
         const declared = qualities[params.platform];
         const candidates = Array.isArray(params.qualities) ? params.qualities : [params.quality];
         const requestedQuality = candidates.find(quality => Array.isArray(declared) && declared.includes(quality));
         if (!requestedQuality) return null;
         const scriptQuality = rawQualities[params.platform]?.[requestedQuality] || requestedQuality;
-        const musicInfo = params.musicInfo && typeof params.musicInfo === "object"
-            ? {id: params.musicInfo.songmid ?? params.musicInfo.songId, ...params.musicInfo}
-            : params.musicInfo;
+        const musicInfo = buildOfficialMusicInfo(params.musicInfo);
         const resolved = await handler.call(lx, {source: params.platform, action: "musicUrl", info: {musicInfo, type: scriptQuality}});
         const uri = typeof resolved === "string" ? resolved : (resolved && typeof resolved.url === "string" ? resolved.url : null);
         return typeof uri === "string" && uri.length <= 8192 ? {uri, requestedQuality} : null;

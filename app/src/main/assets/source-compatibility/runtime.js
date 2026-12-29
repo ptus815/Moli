@@ -240,7 +240,12 @@
         return output;
     }
 
-    function failure(code) { return Object.assign(new Error("Source operation failed"), {code}); }
+    function failure(code) {
+        const message = code === "TIMEOUT" ? "Request timeout"
+            : code === "CANCELLED" ? "Request aborted"
+            : "Source operation failed (" + code + ")";
+        return Object.assign(new Error(message), {code});
+    }
 
     function request(options) {
         if (inspect) return {promise: Promise.reject(failure("NETWORK")), abort() {}};
