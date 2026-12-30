@@ -129,7 +129,7 @@ private fun MeshBackground(
     val upcomingArtwork = autoMix?.incoming ?: LocalAutoMixUpcomingArtwork.current
     val latestAutoMix by rememberUpdatedState(autoMix)
     val (flowSpeed) = rememberPreference(MeshFlowSpeedKey, defaultValue = DefaultMeshFlowSpeed)
-    val (renderScale) = rememberPreference(MeshRenderScaleKey, defaultValue = 0.75f)
+    val (renderScale) = rememberPreference(MeshRenderScaleKey, defaultValue = 0.5f)
     val (animationMode) = rememberEnumPreference(MeshAnimationModeKey, MeshAnimationMode.FollowPlayback)
     val (sensitivity) = rememberPreference(MeshLowFreqVolumeKey, defaultValue = 0.1f)
     val (subdivision) = rememberPreference(MeshSubdivisionKey, defaultValue = 50)

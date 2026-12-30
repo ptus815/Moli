@@ -87,10 +87,10 @@ class AppContext : Application(), SingletonImageLoader.Factory {
             .build()
 
         return ImageLoader.Builder(this)
-            .crossfade(true)
+            .crossfade(false)
             .memoryCache {
                 MemoryCache.Builder()
-                    .maxSizePercent(this, 0.1)
+                    .maxSizePercent(this, 0.25)
                     .build()
             }
             .diskCache {

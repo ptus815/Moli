@@ -200,7 +200,7 @@ internal fun LikedPlaylistArtwork(
     val url = artworkUrl?.takeIf(String::isNotBlank)
     val model = if (useOriginalSize && url != null) {
         val context = LocalContext.current
-        remember(context, url) { ImageRequest.Builder(context).data(url).size(Size.ORIGINAL).build() }
+        remember(context, url) { ImageRequest.Builder(context).data(url).size(512).build() }
     } else url
     Box(
         modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
