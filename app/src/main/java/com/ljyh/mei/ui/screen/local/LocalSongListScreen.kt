@@ -124,13 +124,16 @@ fun LocalSongListScreen(
     val resolvedTitle = importedPlaylist?.title?.takeIf { it.isNotBlank() }
         ?: title.ifBlank { androidx.compose.ui.res.stringResource(R.string.library_imported_playlists_section) }
 
-    val songs by when (filterType) {
-        "imported_playlist" -> db.playlistSongCrossRefDao().getSongsByPlaylist(filterValue)
-        "artist" -> db.songDao().getLocalSongsByArtistContains(filterValue)
-        "album" -> db.songDao().getLocalSongsByAlbum(filterValue)
-        "folder" -> db.songDao().getSongsByFolder(filterValue)
-        else -> db.songDao().getLocalSongs()
-    }.collectAsState(initial = emptyList())
+    val songsFlow = remember(filterType, filterValue) {
+        when (filterType) {
+            "imported_playlist" -> db.playlistSongCrossRefDao().getSongsByPlaylist(filterValue)
+            "artist" -> db.songDao().getLocalSongsByArtistContains(filterValue)
+            "album" -> db.songDao().getLocalSongsByAlbum(filterValue)
+            "folder" -> db.songDao().getSongsByFolder(filterValue)
+            else -> db.songDao().getLocalSongs()
+        }
+    }
+    val songs by songsFlow.collectAsState(initial = emptyList())
 
     // The toolbar collapse state changes on every scroll frame. Keep the local-song conversion
     // out of that recomposition path; the database list is the only input that can change it.

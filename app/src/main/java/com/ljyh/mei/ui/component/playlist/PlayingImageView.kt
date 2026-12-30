@@ -25,7 +25,7 @@ fun PlayingImageView(
 ) {
     val context = LocalContext.current
     val request = remember(context, imageUrl, trackRef) {
-        ImageRequest.Builder(context).data(imageUrl).sourceTrackArtwork(trackRef).crossfade(true).build()
+        ImageRequest.Builder(context).data(imageUrl).sourceTrackArtwork(trackRef).build()
     }
     Box(
         modifier = modifier,

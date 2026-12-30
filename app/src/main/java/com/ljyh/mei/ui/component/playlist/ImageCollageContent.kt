@@ -26,7 +26,7 @@ fun ImageCollageContent(
     fun RowScope.tile(index: Int, description: String) {
         val url = imageUrls[index]
         HomeCoverImage(
-            model = remember(context, url) { ImageRequest.Builder(context).data(url).crossfade(true).build() },
+            model = remember(context, url) { ImageRequest.Builder(context).data(url).build() },
             contentDescription = description,
             modifier = Modifier.weight(1f).aspectRatio(1f),
         )
