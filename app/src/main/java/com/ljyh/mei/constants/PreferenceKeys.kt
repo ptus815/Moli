@@ -264,13 +264,5 @@ val FlymeStatusBarLyricsEnabledKey = booleanPreferencesKey("lyrics.flymeStatusBa
 val PrivateFmModeKey = stringPreferencesKey("privateFm.mode")
 val PrivateFmSceneKey = stringPreferencesKey("privateFm.scene")
 
-val AiPetEnabledKey = booleanPreferencesKey("aiPet.enabled")
-val AiPetBaseUrlKey = stringPreferencesKey("aiPet.baseUrl")
-val AiPetApiKeyKey = stringPreferencesKey("aiPet.apiKey")
-val AiPetModelKey = stringPreferencesKey("aiPet.model")
-val AiPetMcpUrlKey = stringPreferencesKey("aiPet.mcpUrl")
-val AiPetImageKey = stringPreferencesKey("aiPet.image")
-val AiPetColumnsKey = intPreferencesKey("aiPet.columns")
-val AiPetRowsKey = intPreferencesKey("aiPet.rows")
 
 

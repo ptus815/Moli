@@ -87,7 +87,6 @@ fun SettingScreen() {
         ).filter { it.first.route in profile.featureRoutes }
         item("extensions") {
             SettingsGroup(stringResource(R.string.settings_extensions)) {
-                SettingsEntry("AI 宠物", "pawprint", false) { Screen.AiPetSettings.navigate(navController) }
                 extensionScreens.forEach { (screen, title, icon) ->
                     SettingsEntry(stringResource(title), icon, true) {
                         screen.navigate(navController) { addQuery("providerId", Uri.encode(profile.providerId)) }

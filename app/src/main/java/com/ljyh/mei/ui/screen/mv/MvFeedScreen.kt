@@ -791,7 +791,6 @@ private fun MvFeedProgressBar(
     val maxDuration = totalDurationMs.coerceAtLeast(1L)
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        val petConfig = com.ljyh.mei.ui.screen.pet.rememberPetConfig()
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
         @Suppress("DEPRECATION")
         Slider(
@@ -812,11 +811,6 @@ private fun MvFeedProgressBar(
                 inactiveTrackColor = Color.White.copy(alpha = 0.28f),
             ),
             modifier = Modifier.fillMaxWidth().height(24.dp),
-        )
-        com.ljyh.mei.ui.screen.pet.PetProgressThumb(
-            config = petConfig,
-            fraction = if (maxDuration > 0) shownPosition.toFloat() / maxDuration else 0f,
-            running = isPlaying, trackWidth = maxWidth, size = 24.dp,
         )
         }
         Row(

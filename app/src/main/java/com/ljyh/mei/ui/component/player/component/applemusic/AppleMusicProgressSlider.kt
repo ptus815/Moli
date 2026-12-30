@@ -233,11 +233,9 @@ internal fun AppleMusicProgressSlider(
         onSeek(target)
         return true
     }
-
-    val petConfig = com.ljyh.mei.ui.screen.pet.rememberPetConfig()
     Column(modifier) {
         androidx.compose.foundation.layout.BoxWithConstraints(
-            modifier = Modifier.fillMaxWidth().height(if (petConfig.enabled) 36.dp else 20.dp),
+            modifier = Modifier.fillMaxWidth().height(20.dp),
         ) {
         Box(
             modifier = Modifier.fillMaxWidth().height(20.dp)
@@ -403,11 +401,6 @@ internal fun AppleMusicProgressSlider(
                 }
             }
         }
-
-        com.ljyh.mei.ui.screen.pet.PetProgressThumb(
-            config = petConfig, fraction = fraction, running = isPlaying, trackWidth = maxWidth,
-            size = 32.dp,
-        )
         }
         val textStyle = MaterialTheme.typography.labelSmall.copy(
             fontSize = 12.sp,
