@@ -251,6 +251,7 @@ enum class ProgressBarStyle(val label: String) {
 }
 
 val FlymeStatusBarLyricsEnabledKey = booleanPreferencesKey("lyrics.flymeStatusBarEnabled")
+val MusicLockScreenEnabledKey = booleanPreferencesKey("playback.musicLockScreenEnabled")
 val PrivateFmModeKey = stringPreferencesKey("privateFm.mode")
 val PrivateFmSceneKey = stringPreferencesKey("privateFm.scene")
 

@@ -38,6 +38,7 @@ import com.ljyh.mei.constants.AutoMixTransitionBarsKey
 import com.ljyh.mei.constants.LoopPlaybackKey
 import com.ljyh.mei.constants.CloudShuffleEnabledKey
 import com.ljyh.mei.constants.MusicQuality
+import com.ljyh.mei.constants.MusicLockScreenEnabledKey
 import com.ljyh.mei.constants.MusicQualityKey
 import com.ljyh.mei.constants.NoAudioSourceKey
 import com.ljyh.mei.constants.NotificationAction
@@ -81,6 +82,7 @@ fun PlaySetting() {
     }
     val (musicQuality, onMusicQualityChange) = rememberEnumPreference(MusicQualityKey, MusicQuality.EXHIGH)
     val (loopPlayback, onLoopPlaybackChange) = rememberPreference(LoopPlaybackKey, true)
+    val (musicLockScreen, onMusicLockScreenChange) = rememberPreference(MusicLockScreenEnabledKey, true)
     val (allowConcurrentPlayback, onAllowConcurrentPlaybackChange) = rememberPreference(AllowConcurrentPlaybackKey, false)
     val (cloudShuffle, onCloudShuffleChange) = rememberPreference(CloudShuffleEnabledKey, true)
     val (previousPlayback, onPreviousPlaybackChange) = rememberPreference(PreviousPlaybackKey, true)
@@ -135,6 +137,10 @@ fun PlaySetting() {
                     onClick = { Screen.EqualizerSettings.navigate(navController) },
                 )
                 SettingsToggleRow(stringResource(R.string.loop_playback), "arrow.trianglehead.2.clockwise.rotate.90", loopPlayback, onLoopPlaybackChange)
+                SettingsToggleRow(
+                    stringResource(R.string.music_lock_screen), "lock.fill", musicLockScreen, onMusicLockScreenChange,
+                    description = stringResource(R.string.music_lock_screen_description),
+                )
                 SettingsToggleRow(
                     stringResource(R.string.allow_concurrent_playback), "waveform",
                     allowConcurrentPlayback, onAllowConcurrentPlaybackChange,

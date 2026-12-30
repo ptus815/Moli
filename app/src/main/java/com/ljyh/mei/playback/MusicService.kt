@@ -5,9 +5,11 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.media.audiofx.AudioEffect
@@ -78,6 +80,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import com.ljyh.mei.MainActivity
 import com.ljyh.mei.ui.component.player.floatingLyricsPipParams
+import com.ljyh.mei.ui.screen.lockscreen.LockScreenActivity
 import com.ljyh.mei.ui.component.player.hasFloatingLyricsBackgroundPermission
 import androidx.lifecycle.Lifecycle
 import com.ljyh.mei.R
@@ -87,6 +90,7 @@ import com.ljyh.mei.constants.AudioOutputModeKey
 import com.ljyh.mei.constants.IsShuffleModeKey
 import com.ljyh.mei.constants.PreviousPlaybackKey
 import com.ljyh.mei.constants.LoopPlaybackKey
+import com.ljyh.mei.constants.MusicLockScreenEnabledKey
 import com.ljyh.mei.constants.NotificationAction
 import com.ljyh.mei.constants.NotificationLeftActionKey
 import com.ljyh.mei.constants.NotificationRightActionKey
@@ -292,6 +296,41 @@ class MusicService : MediaLibraryService(),
     @Inject
     lateinit var sourceUpdatePlaybackGuard: com.ljyh.mei.source.update.SourceUpdatePlaybackGuard
     private var sourceUpdateRestoreBarrier: kotlinx.coroutines.Deferred<Unit>? = null
+
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (!player.isPlaying) return
+            scope.launch {
+                if (dataStore.data.firstOrNull()?.get(MusicLockScreenEnabledKey) ?: true) {
+                    showLockScreen()
+                }
+            }
+        }
+    }
+
+    private fun showLockScreen() {
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(LOCK_SCREEN_CHANNEL_ID, "音乐锁屏", NotificationManager.IMPORTANCE_HIGH)
+                .apply { setSound(null, null) },
+        )
+        val pendingIntent = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, LockScreenActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(this, LOCK_SCREEN_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification_app)
+            .setContentTitle(currentMediaMetadata.value?.title)
+            .setContentText(currentMediaMetadata.value?.artists?.joinToString(" / ") { it.name })
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setFullScreenIntent(pendingIntent, true)
+            .setAutoCancel(true)
+            .build()
+        NotificationManagerCompat.from(this).notify(LockScreenActivity.NOTIFICATION_ID, notification)
+    }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.ExperimentalApi::class)
     override fun onCreate() {
@@ -604,6 +643,7 @@ class MusicService : MediaLibraryService(),
                 persistPlaybackSnapshot()
             }
         }
+        registerReceiver(screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
         val sessionToken = SessionToken(this, ComponentName(this, MusicService::class.java))
         val controllerFuture = MediaController.Builder(this, sessionToken).buildAsync()
         controllerFuture.addListener({ controllerFuture.get() }, MoreExecutors.directExecutor())
@@ -1873,6 +1913,7 @@ class MusicService : MediaLibraryService(),
     }
 
     override fun onDestroy() {
+        unregisterReceiver(screenOffReceiver)
         MusicWidgets.onRefresh = null
         widgetLyricsJob?.cancel()
         widgetProgressJob?.cancel()
@@ -2341,6 +2382,7 @@ class MusicService : MediaLibraryService(),
 
     companion object {
         const val CHANNEL_ID = "music_channel_01"
+        private const val LOCK_SCREEN_CHANNEL_ID = "music_lock_screen"
         const val NOTIFICATION_ID = 888
         private const val FLOATING_LYRICS_NOTIFICATION_ID = 889
         private const val PLAYBACK_SNAPSHOT_DEBOUNCE_MS = 500L
