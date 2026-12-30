@@ -162,7 +162,7 @@ class ScriptPluginManager @Inject constructor(
     ): PreparedPlugin = prepareImport {
         val file = File.createTempFile("source-link-", ".download", context.cacheDir)
         try {
-            try { withTimeout(20_000) { downloadSourceLink(url.trim(), file) } }
+            try { withTimeout(60_000) { downloadSourceLink(url.trim(), file) } }
             catch (_: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
                 throw SourceException(SourceErrorCode.TIMEOUT)
@@ -205,7 +205,7 @@ class ScriptPluginManager @Inject constructor(
     suspend fun importLinkDirectly(url: String, replacingId: String? = null): BatchImportResult = withContext(Dispatchers.IO) {
         val file = File.createTempFile("source-link-", ".download", context.cacheDir)
         try {
-            try { withTimeout(20_000) { downloadSourceLink(url.trim(), file) } }
+            try { withTimeout(60_000) { downloadSourceLink(url.trim(), file) } }
             catch (_: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
                 throw SourceException(SourceErrorCode.TIMEOUT)
@@ -549,7 +549,7 @@ class ScriptPluginManager @Inject constructor(
                 }
                 if (!response.isSuccessful) throw SourceException(SourceErrorCode.NETWORK)
                 val body = response.body
-                val limit = 8 * 1024 * 1024
+                val limit = MAX_ZIP_COLLECTION_BYTES.toInt()
                 if (body.contentLength() > limit) invalid("Source download exceeds size limit")
                 body.byteStream().use { input ->
                     file.outputStream().use { output ->
