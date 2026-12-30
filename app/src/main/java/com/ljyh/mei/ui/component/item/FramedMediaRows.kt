@@ -16,6 +16,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.ljyh.mei.utils.smallImage
 import com.kyant.capsule.ContinuousRoundedRectangle
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.core.LocalGroupedListIconColor
@@ -52,7 +53,7 @@ internal fun FramedMediaArtwork(coverUrl: String?) {
     // Glasmio's leading slot starts at 20 dp and is followed by an 8 dp gap.
     // Shift the artwork 4 dp toward the start for 16 dp before it and 12 dp after it.
     AsyncImage(
-        model = coverUrl,
+        model = coverUrl?.smallImage(),
         contentDescription = null,
         modifier = Modifier.offset(x = (-4).dp)
             .size(44.dp).clip(ContinuousRoundedRectangle(10.dp)),

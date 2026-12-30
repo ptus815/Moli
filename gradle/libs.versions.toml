@@ -65,6 +65,7 @@ camerax = "1.7.0"
 qrCodeGenerator = "1.8.0"
 mlkitBarcodeScanning = "17.3.0"
 zstdJni = "1.6.0-3"
+profileinstaller = "1.4.1"
 
 bcprovJdk18on = "1.87"
 
@@ -73,6 +74,7 @@ androidx-webkit = { module = "androidx.webkit:webkit", version.ref = "webkit" }
 oboe = { module = "com.google.oboe:oboe", version.ref = "oboe" }
 bcprov-jdk18on = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bcprovJdk18on" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
+androidx-profileinstaller = { module = "androidx.profileinstaller:profileinstaller", version.ref = "profileinstaller" }
 androidx-datastore-preferences = { module = "androidx.datastore:datastore-preferences", version.ref = "datastorePreferences" }
 androidx-foundation = { module = "androidx.compose.foundation:foundation", version.ref = "foundation" }
 androidx-navigation3-runtime = { module = "androidx.navigation3:navigation3-runtime", version.ref = "navigation3Runtime" }

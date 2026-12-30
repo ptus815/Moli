@@ -205,6 +205,7 @@ dependencies {
     implementation(libs.quickjs.kt)
     implementation(libs.oboe)
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.profileinstaller)
     implementation(libs.bcprov.jdk18on)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)

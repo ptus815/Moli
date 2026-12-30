@@ -21,8 +21,16 @@ import okhttp3.ResponseBody
 import timber.log.Timber
 
 fun String.smallImage(): String {
+    qqArtworkResized(150)?.let { return it }
     if (!isNeteaseArtwork()) return this
     return "$this?param=100y100"
+}
+
+/** QQ artwork URLs encode the size as T002R300x300; rewrite it for list rows. */
+private fun String.qqArtworkResized(size: Int): String? {
+    val host = runCatching { java.net.URI(this).host }.getOrNull() ?: return null
+    if (!host.equals("y.gtimg.cn", ignoreCase = true)) return null
+    return replace(Regex("R\\d+x\\d+"), "R${size}x$size")
 }
 
 /** Remove server-added playlist labels/logos while retaining the underlying artwork operations. */
