@@ -2382,4 +2382,8 @@ private fun AnimatedContentTransitionScope<Scene<NavKey>>.usesTabMotion(): Boole
     )
 
 private fun AnimatedContentTransitionScope<Scene<NavKey>>.homeAlphaTransition(): ContentTransform =
-    fadeIn() togetherWith fadeOut()
+    // Tab switches are instant on iOS. Crossfading keeps both heavy tab pages
+    // composed and recorded into the glass backdrop for the whole transition,
+    // which reads as stutter on every tab tap.
+    androidx.compose.animation.EnterTransition.None togetherWith
+        androidx.compose.animation.ExitTransition.None
