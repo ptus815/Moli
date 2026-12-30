@@ -24,10 +24,15 @@ import com.ljyh.mei.constants.NormalLyricTextWeightKey
 import com.ljyh.mei.constants.TranslationLyricTextWeightKey
 import com.ljyh.mei.constants.ThemeColorMode
 import com.ljyh.mei.constants.ThemeColorModeKey
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.net.InetSocketAddress
@@ -37,6 +42,27 @@ val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
     name = "settings",
     produceMigrations = { listOf(LyricWeightMigration, ThemeColorMigration, MeshAnimationModeMigration) },
 )
+
+/**
+ * Single shared subscription to the settings DataStore. Every
+ * [rememberPreference] derives from this StateFlow instead of opening its own
+ * `dataStore.data` collection, so a settings write fans out through one
+ * upstream flow rather than one per call site.
+ */
+object SharedPreferences {
+    @Volatile
+    private var flow: StateFlow<Preferences?>? = null
+
+    fun flow(context: Context): StateFlow<Preferences?> =
+        flow ?: synchronized(this) {
+            flow ?: context.applicationContext.dataStore.data
+                .stateIn(
+                    CoroutineScope(SupervisorJob() + Dispatchers.IO),
+                    SharingStarted.Eagerly,
+                    null,
+                ).also { flow = it }
+        }
+}
 
 internal object LyricWeightMigration : DataMigration<Preferences> {
     private val keys = listOf(
@@ -133,8 +159,8 @@ fun <T> rememberPreference(
     val coroutineScope = rememberCoroutineScope()
 
     val state = remember(key, context) {
-        context.dataStore.data
-            .map { it[key] ?: defaultValue }
+        SharedPreferences.flow(context)
+            .map { it?.get(key) ?: defaultValue }
             .distinctUntilChanged()
     }.collectAsState(initial = defaultValue)
 
@@ -166,8 +192,8 @@ inline fun <reified T : Enum<T>> rememberEnumPreference(
 
     // 监听 Flow
     val state = remember(key, context) {
-        context.dataStore.data
-            .map { it[key].toEnum(defaultValue = defaultValue) }
+        SharedPreferences.flow(context)
+            .map { it?.get(key).toEnum(defaultValue = defaultValue) }
             .distinctUntilChanged()
     }.collectAsState(initial = defaultValue)
 
