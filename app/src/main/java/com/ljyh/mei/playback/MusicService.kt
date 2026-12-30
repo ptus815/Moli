@@ -297,22 +297,45 @@ class MusicService : MediaLibraryService(),
     lateinit var sourceUpdatePlaybackGuard: com.ljyh.mei.source.update.SourceUpdatePlaybackGuard
     private var sourceUpdateRestoreBarrier: kotlinx.coroutines.Deferred<Unit>? = null
 
+    private var lockScreenArmed = false
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (!player.isPlaying) return
-            scope.launch {
-                if (dataStore.data.firstOrNull()?.get(MusicLockScreenEnabledKey) ?: true) {
-                    showLockScreen()
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    lockScreenArmed = player.isPlaying
+                    if (lockScreenArmed) showLockScreenIfEnabled()
                 }
+                // Screen-off launch can be dropped before the keyguard
+                // locks; relaunch when the user wakes the phone.
+                Intent.ACTION_SCREEN_ON -> if (lockScreenArmed && player.playWhenReady) {
+                    lockScreenArmed = false
+                    showLockScreenIfEnabled()
+                }
+                Intent.ACTION_USER_PRESENT -> lockScreenArmed = false
+            }
+        }
+    }
+
+    private fun showLockScreenIfEnabled() {
+        scope.launch {
+            if (dataStore.data.firstOrNull()?.get(MusicLockScreenEnabledKey) ?: true) {
+                showLockScreen()
             }
         }
     }
 
     private fun showLockScreen() {
+        startActivity(
+            Intent(this, LockScreenActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        )
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(LOCK_SCREEN_CHANNEL_ID, "音乐锁屏", NotificationManager.IMPORTANCE_HIGH)
-                .apply { setSound(null, null) },
+                .apply {
+                    setSound(null, null)
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                },
         )
         val pendingIntent = PendingIntent.getActivity(
             this, 0,
@@ -324,7 +347,8 @@ class MusicService : MediaLibraryService(),
             .setSmallIcon(R.drawable.ic_notification_app)
             .setContentTitle(currentMediaMetadata.value?.title)
             .setContentText(currentMediaMetadata.value?.artists?.joinToString(" / ") { it.name })
-            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setFullScreenIntent(pendingIntent, true)
             .setAutoCancel(true)
@@ -643,7 +667,11 @@ class MusicService : MediaLibraryService(),
                 persistPlaybackSnapshot()
             }
         }
-        registerReceiver(screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        registerReceiver(screenOffReceiver, IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        })
         val sessionToken = SessionToken(this, ComponentName(this, MusicService::class.java))
         val controllerFuture = MediaController.Builder(this, sessionToken).buildAsync()
         controllerFuture.addListener({ controllerFuture.get() }, MoreExecutors.directExecutor())
@@ -2382,7 +2410,7 @@ class MusicService : MediaLibraryService(),
 
     companion object {
         const val CHANNEL_ID = "music_channel_01"
-        private const val LOCK_SCREEN_CHANNEL_ID = "music_lock_screen"
+        private const val LOCK_SCREEN_CHANNEL_ID = "music_lock_screen_v2"
         const val NOTIFICATION_ID = 888
         private const val FLOATING_LYRICS_NOTIFICATION_ID = 889
         private const val PLAYBACK_SNAPSHOT_DEBOUNCE_MS = 500L

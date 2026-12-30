@@ -1,6 +1,5 @@
 package com.ljyh.mei.ui.screen.lockscreen
 
-import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -88,11 +87,6 @@ class LockScreenActivity : ComponentActivity() {
                 player?.let { LockScreen(it) }
             }
         }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        if (!getSystemService(KeyguardManager::class.java).isKeyguardLocked) finish()
     }
 
     override fun onDestroy() {
