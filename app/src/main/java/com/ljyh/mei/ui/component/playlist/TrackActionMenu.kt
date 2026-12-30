@@ -1,6 +1,8 @@
 package com.ljyh.mei.ui.component.playlist
 
 import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -55,7 +57,10 @@ fun TrackActionMenu(
     val context = LocalContext.current
     val connection = LocalPlayerConnection.current
     val canDownload = onDownloadTrack != null && !targetTrack.isLocal && !targetTrack.isPodcast
-    val downloadViewModel = if (canDownload) playerViewModel ?: hiltViewModel<PlayerViewModel>() else null
+    val activity = LocalActivity.current as? ComponentActivity
+    val downloadViewModel = if (canDownload) {
+        playerViewModel ?: (if (activity != null) hiltViewModel<PlayerViewModel>(activity) else hiltViewModel<PlayerViewModel>())
+    } else null
     var downloadQualities by remember(targetTrack.trackRef, downloadViewModel) {
         mutableStateOf<List<MusicQuality>?>(null)
     }

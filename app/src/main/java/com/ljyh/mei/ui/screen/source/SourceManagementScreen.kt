@@ -44,8 +44,6 @@ import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.ui.navigation.MeiloXPinnedListPage
 import com.ljyh.mei.ui.navigation.meiloxHeaderAction
 import com.ljyh.mei.ui.screen.Screen
-import com.ljyh.mei.ui.screen.search.browsableProviders
-import com.ljyh.mei.ui.screen.search.searchableProviders
 import io.github.neoruaa.glasmio.ui.*
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.core.IosTypography
@@ -94,8 +92,6 @@ fun SourceManagementScreen(
             }
         }
     }
-    val ready = searchableProviders(providers)
-    val browseReady = browsableProviders(providers)
     val providersByInstance = providers.associateBy { it.instanceId.value }
     val availablePlugin = plugins.firstOrNull { it.manifest.id == pluginId }
     val plugin = availablePlugin

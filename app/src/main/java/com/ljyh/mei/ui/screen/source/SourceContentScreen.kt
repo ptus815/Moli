@@ -297,7 +297,7 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
     }
     val playlist = (state.detail as? SourceItem.PlaylistItem)?.playlist
     val album = (state.detail as? SourceItem.AlbumItem)?.album
-    val tracks = state.items.filterIsInstance<SourceItem.TrackItem>().map { it.track }
+    val tracks = remember(state.items) { state.items.filterIsInstance<SourceItem.TrackItem>().map { it.track } }
     val likedPlaylist = state.likedPlaylist?.takeIf { it.ref == ref }
     val isLikedPlaylist = likedPlaylist != null
     val actions = state.playlistEditActions(ref, provider)
@@ -666,8 +666,10 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
     }
 }
 
+private val whitespaceRegex = Regex("\\s+")
+
 internal fun sourceDetailMatches(tracks: List<Track>, query: String): List<IndexedValue<Track>> {
-    val terms = query.trim().split(Regex("\\s+")).filter(String::isNotEmpty)
+    val terms = query.trim().split(whitespaceRegex).filter(String::isNotEmpty)
     return tracks.withIndex().filter { (_, track) ->
         terms.all { term ->
             track.title.contains(term, ignoreCase = true) ||
@@ -745,9 +747,9 @@ private fun SourceArtistDetail(
     val player = LocalPlayerConnection.current
     val currentId = player?.mediaMetadata?.collectAsState()?.value?.mediaId
     val playing = player?.isPlaying?.collectAsState()?.value == true
-    val tracks = state.items.filterIsInstance<SourceItem.TrackItem>().map { it.track }
+    val tracks = remember(state.items) { state.items.filterIsInstance<SourceItem.TrackItem>().map { it.track } }
     val favoriteIds = rememberFavoriteTrackIds(remember(tracks) { tracks.map { it.toMediaMetadata() } })
-    val albums = state.sections.flatMap { it.items }.filterIsInstance<SourceItem.AlbumItem>().map { it.album }
+    val albums = remember(state.sections) { state.sections.flatMap { it.items }.filterIsInstance<SourceItem.AlbumItem>().map { it.album } }
     val artist = (state.detail as? SourceItem.ArtistItem)?.artist
     val subtitle = remember(artist) { artist?.alternateNames.orEmpty().map(String::trim)
         .filter { it.isNotEmpty() && !it.equals(state.title, true) }.distinct().joinToString(" · ") }
@@ -924,8 +926,8 @@ fun SourceArtistCatalogScreen(ref: ArtistRef, albums: Boolean, viewModel: Source
     var searchActive by remember(ref, albums) { mutableStateOf(false) }
     var menu by remember(ref) { mutableStateOf<Pair<Track, Rect>?>(null) }
     val trackMenuAnchor = rememberTrackMenuAnchorState()
-    val tracks = state.items.filterIsInstance<SourceItem.TrackItem>().map { it.track }
-    val records = state.sections.flatMap { it.items }.filterIsInstance<SourceItem.AlbumItem>().map { it.album }
+    val tracks = remember(state.items) { state.items.filterIsInstance<SourceItem.TrackItem>().map { it.track } }
+    val records = remember(state.sections) { state.sections.flatMap { it.items }.filterIsInstance<SourceItem.AlbumItem>().map { it.album } }
     val visibleTracks = remember(tracks, query.text) { sourceDetailMatches(tracks, query.text) }
     val favoriteIds = rememberFavoriteTrackIds(remember(tracks) { tracks.map { it.toMediaMetadata() } }, enabled = !albums)
     val visibleAlbums = remember(records, query.text) { records.filter { album ->

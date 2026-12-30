@@ -69,7 +69,7 @@ fun SearchResultScreen(
     val focus = LocalFocusManager.current
     var submittedQuery by rememberSaveable(query, type) { mutableStateOf(query) }
     var submittedType by rememberSaveable(query, type) { mutableIntStateOf(type) }
-    val supportedTypes = viewModel.supportedSearchTypes(providerId)
+    val supportedTypes = remember(viewModel, providerId, providers) { viewModel.supportedSearchTypes(providerId) }
     val selectedType = supportedSourceSearchType(submittedType, supportedTypes)
     var searchQuery by rememberSaveable(query, type, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(query)) }
     var searchActive by remember { mutableStateOf(false) }
@@ -195,9 +195,14 @@ fun SearchTypeFilterRow(
     modifier: Modifier = Modifier,
 ) {
     val podcastsEnabled by rememberPreference(PodcastsEnabledKey, true)
-    val tabItems = SearchType.entries
-        .filter { it in availableTypes && it != SearchType.History && (it != SearchType.Podcast || podcastsEnabled) }
-        .map { it to stringResource(it.labelRes) }
+    val filteredTypes = remember(availableTypes, podcastsEnabled) {
+        SearchType.entries.filter { it in availableTypes && it != SearchType.History && (it != SearchType.Podcast || podcastsEnabled) }
+    }
+    val context = LocalContext.current
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val tabItems = remember(filteredTypes, configuration) {
+        filteredTypes.map { it to context.getString(it.labelRes) }
+    }
 
     GlasmioSegmentedControl(
         items = tabItems,

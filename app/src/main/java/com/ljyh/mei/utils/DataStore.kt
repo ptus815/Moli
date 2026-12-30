@@ -158,11 +158,13 @@ fun <T> rememberPreference(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
-    val state = remember(key, context) {
-        SharedPreferences.flow(context)
+    val shared = remember(context) { SharedPreferences.flow(context) }
+    val initial = remember(key, shared, defaultValue) { shared.value?.get(key) ?: defaultValue }
+    val state = remember(key, shared, defaultValue) {
+        shared
             .map { it?.get(key) ?: defaultValue }
             .distinctUntilChanged()
-    }.collectAsState(initial = defaultValue)
+    }.collectAsState(initial = initial)
 
     return remember(state, key, coroutineScope) {
         object : MutableState<T> {
@@ -191,11 +193,15 @@ inline fun <reified T : Enum<T>> rememberEnumPreference(
     val coroutineScope = rememberCoroutineScope()
 
     // 监听 Flow
-    val state = remember(key, context) {
-        SharedPreferences.flow(context)
+    val shared = remember(context) { SharedPreferences.flow(context) }
+    val initial = remember(key, shared, defaultValue) {
+        shared.value?.get(key).toEnum(defaultValue = defaultValue)
+    }
+    val state = remember(key, shared, defaultValue) {
+        shared
             .map { it?.get(key).toEnum(defaultValue = defaultValue) }
             .distinctUntilChanged()
-    }.collectAsState(initial = defaultValue)
+    }.collectAsState(initial = initial)
 
     return remember(state, key, coroutineScope) {
         object : MutableState<T> {

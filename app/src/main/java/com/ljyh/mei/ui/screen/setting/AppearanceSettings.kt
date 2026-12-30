@@ -129,17 +129,15 @@ fun AppearanceSettings() {
         else -> ""
     }
     val (customFont, setCustomFont) = rememberPreference(CustomFontKey, "")
-    val fontContext = LocalContext.current
-    val fontScope = rememberCoroutineScope()
     val fontPicker = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
-            fontScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching {
-                    val dir = java.io.File(fontContext.filesDir, "fonts").apply { mkdirs() }
+                    val dir = java.io.File(context.filesDir, "fonts").apply { mkdirs() }
                     val target = java.io.File(dir, "custom-font.ttf")
-                    fontContext.contentResolver.openInputStream(uri)?.use { input ->
+                    context.contentResolver.openInputStream(uri)?.use { input ->
                         target.outputStream().use { input.copyTo(it) }
                     } ?: error("empty font")
                     // Validate before switching so a bad file cannot break text rendering.
@@ -155,7 +153,7 @@ fun AppearanceSettings() {
     val (originalCover, setOriginalCover) = rememberPreference(OriginalCoverKey, false)
     val (progressStyle, setProgressStyle) = rememberEnumPreference(ProgressBarStyleKey, ProgressBarStyle.LINEAR)
     val (meshFlowSpeed, setMeshFlowSpeed) = rememberPreference(MeshFlowSpeedKey, 0.25f)
-    val (meshRenderScale, setMeshRenderScale) = rememberPreference(MeshRenderScaleKey, 0.75f)
+    val (meshRenderScale, setMeshRenderScale) = rememberPreference(MeshRenderScaleKey, 0.5f)
     val (meshLowFrequency, setMeshLowFrequency) = rememberPreference(MeshLowFreqVolumeKey, 0.1f)
     val (meshSubdivision, setMeshSubdivision) = rememberPreference(MeshSubdivisionKey, 50)
     val (meshAnimationMode, setMeshAnimationMode) =

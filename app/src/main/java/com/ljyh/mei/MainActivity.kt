@@ -223,7 +223,6 @@ import com.ljyh.mei.constants.LegacyApiCompatibilityNoticeShownKey
 import com.ljyh.mei.constants.LiquidGlassEnabledKey
 import com.ljyh.mei.constants.PredictiveBackAnimationEnabledKey
 import com.ljyh.mei.constants.ReduceTransparencyKey
-import com.ljyh.mei.constants.LastSelectedTabKey
 import com.ljyh.mei.constants.PlaybackSnapshotKey
 import com.ljyh.mei.constants.PlayerKeepScreenOnKey
 import com.ljyh.mei.constants.RecognizeClipboardLinksKey
@@ -315,7 +314,6 @@ import io.github.neoruaa.glasmio.icons.SfSymbol
 import io.github.neoruaa.glasmio.glass.rememberSharedGlassBackdrop
 import com.ljyh.mei.ui.screen.Index
 import com.ljyh.mei.ui.screen.Screen
-import com.ljyh.mei.ui.screen.account.NeteaseLegacyWebSessionNotice
 import com.ljyh.mei.ui.screen.comment.LocalOpenSongComments
 import com.ljyh.mei.ui.screen.comment.SongCommentSheet
 import com.ljyh.mei.ui.screen.navigationEntry
@@ -499,17 +497,6 @@ class MainActivity : ComponentActivity() {
             }
             var focusSearchOnEntry by remember { mutableStateOf(false) }
             val appAppearance by rememberEnumPreference(AppAppearanceKey, AppAppearance.System)
-            val setLastSelectedTab: (String) -> Unit = remember(context) {
-                { tabName ->
-                    lifecycleScope.launch {
-                        context.dataStore.edit { prefs ->
-                            if (prefs[LastSelectedTabKey] != tabName) {
-                                prefs[LastSelectedTabKey] = tabName
-                            }
-                        }
-                    }
-                }
-            }
             val recognizeClipboardLinks by rememberPreference(RecognizeClipboardLinksKey, false)
             val navigationPreferencesFlow = remember(context) {
                 context.dataStore.data.distinctUntilChanged(::sameObservedAppPreferences)
@@ -1191,10 +1178,12 @@ class MainActivity : ComponentActivity() {
                     val (query, onQueryChange) = rememberSaveable(stateSaver = TextFieldValue.Saver) {
                         mutableStateOf(TextFieldValue())
                     }
-                    val clearSearchInput = {
-                        focusManager.clearFocus()
-                        onQueryChange(TextFieldValue())
-                        focusSearchOnEntry = false
+                    val clearSearchInput = remember(focusManager, onQueryChange) {
+                        {
+                            focusManager.clearFocus()
+                            onQueryChange(TextFieldValue())
+                            focusSearchOnEntry = false
+                        }
                     }
                     LaunchedEffect(active) {
                         if (!active) {
@@ -1202,23 +1191,29 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    val onSearchCancel = {
-                        clearSearchInput()
-                        if (navController.currentRoute == Screen.Search.route) {
-                            navController.popBackStack()
+                    val onSearchCancel = remember(clearSearchInput, navController) {
+                        {
+                            clearSearchInput()
+                            if (navController.currentRoute == Screen.Search.route) {
+                                navController.popBackStack()
+                            }
                         }
                     }
-                    val openSearchTab: (Boolean) -> Unit = { requestFocus ->
-                        navController.navigateTopLevel(Screen.Search.route)
-                        focusSearchOnEntry = requestFocus && navController.currentRoute == Screen.Search.route
+                    val openSearchTab: (Boolean) -> Unit = remember(navController) {
+                        { requestFocus ->
+                            navController.navigateTopLevel(Screen.Search.route)
+                            focusSearchOnEntry = requestFocus && navController.currentRoute == Screen.Search.route
+                        }
                     }
 
-                    val onSearch: (String) -> Unit = {
-                        if (it.isNotEmpty()) {
-                            clearSearchInput()
-                            Screen.SearchResult.navigate(navController){
-                                addPath(Uri.encode(it))
-                                addPath("1") // 默认所搜单曲
+                    val onSearch: (String) -> Unit = remember(clearSearchInput, navController) {
+                        { queryText ->
+                            if (queryText.isNotEmpty()) {
+                                clearSearchInput()
+                                Screen.SearchResult.navigate(navController){
+                                    addPath(Uri.encode(queryText))
+                                    addPath("1") // 默认所搜单曲
+                                }
                             }
                         }
                     }
@@ -1256,10 +1251,32 @@ class MainActivity : ComponentActivity() {
                             playerVisibilitySynchronized = false
                         }
                     }
-                    val selectNavigationItem: (Index) -> Unit = { screen ->
-                        focusManager.clearFocus()
-                        setLastSelectedTab(screen.name)
-                        navController.navigateTopLevel(screen.route)
+                    val selectNavigationItem: (Index) -> Unit = remember(focusManager, navController) {
+                        { screen ->
+                            focusManager.clearFocus()
+                            navController.navigateTopLevel(screen.route)
+                        }
+                    }
+                    val navigationTabs = remember(navigationItems, windowConfiguration) {
+                        navigationItems.map { item ->
+                            GlasmioTabItem(
+                                key = item,
+                                label = context.getString(item.labelRes),
+                                symbol = item.symbol,
+                            )
+                        }
+                    }
+                    val openSearchTabFocused = remember(openSearchTab) { { openSearchTab(true) } }
+                    val onTopBarReselect = remember(openSearchTab, selectNavigationItem) {
+                        { item: Index ->
+                            if (item == Index.Search) openSearchTab(true)
+                            else selectNavigationItem(item)
+                        }
+                    }
+                    val onSearchBoundsChanged = remember(adaptiveNavigation) {
+                        { bounds: androidx.compose.ui.geometry.Rect ->
+                            adaptiveNavigation.tabBarBounds.value = bounds
+                        }
                     }
                     LaunchedEffect(widgetDestination, playerConnection, playerVisibilitySynchronized, playerBottomSheetState) {
                         val request = widgetDestination ?: return@LaunchedEffect
@@ -1493,7 +1510,6 @@ class MainActivity : ComponentActivity() {
                                                 onClick = {
                                                     focusManager.clearFocus()
                                                     val tab = if (Index.Library in navigationItems) Index.Library else Index.Home
-                                                    setLastSelectedTab(tab.name)
                                                     navController.selectTabPage(tab.route, "${Screen.LibraryCategory.route}/${page.name}")
                                                 },
                                             )
@@ -1724,8 +1740,12 @@ class MainActivity : ComponentActivity() {
                                         }
                                         listOfNotNull(previous) + selected
                                     }
-                                    val retainedTabKeys = backStack.filterIsInstance<MeiRoute>()
-                                        .filter { it.isTabRoot }.map { it.contentKey }.toSet()
+                                    val retainedTabKeys by remember(backStack) {
+                                        derivedStateOf {
+                                            backStack.filterIsInstance<MeiRoute>()
+                                                .filter { it.isTabRoot }.map { it.contentKey }.toSet()
+                                        }
+                                    }
                                     val sceneStrategies = remember { listOf(SinglePaneSceneStrategy<NavKey>()) }
                                     val sceneState = rememberSceneState(
                                         entries = activeEntries,
@@ -1746,15 +1766,6 @@ class MainActivity : ComponentActivity() {
                                         isBackEnabled = !predictiveBackAnimationEnabled && canGoBack,
                                         onBackCompleted = { navController.popBackStack() },
                                     )
-                                    val navigationTabs = if (topBarMode) {
-                                        navigationItems.map { item ->
-                                            GlasmioTabItem(
-                                                key = item,
-                                                label = stringResource(item.labelRes),
-                                                symbol = item.symbol,
-                                            )
-                                        }
-                                    } else emptyList()
                                     MeiloXNavigationScaffold(
                                         navigator = navController,
                                         headers = pageHeaders,
@@ -1778,11 +1789,8 @@ class MainActivity : ComponentActivity() {
                                                         searchKey = Index.Search,
                                                         searchLabel = stringResource(R.string.app_tab_search),
                                                         onSelected = selectNavigationItem,
-                                                        onReselect = { item ->
-                                                            if (item == Index.Search) openSearchTab(true)
-                                                            else selectNavigationItem(item)
-                                                        },
-                                                        onSearchClick = { openSearchTab(true) },
+                                                        onReselect = onTopBarReselect,
+                                                        onSearchClick = openSearchTabFocused,
                                                         onSidebarToggle = adaptiveNavigation::toggleSidebar,
                                                         sidebarToggleLabel = stringResource(
                                                             if (adaptiveNavigation.sidebarExpanded) R.string.hide_sidebar else R.string.show_sidebar,
@@ -1959,13 +1967,6 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                         ) {
-                            val navigationTabs = navigationItems.map { item ->
-                                GlasmioTabItem(
-                                    key = item,
-                                    label = stringResource(item.labelRes),
-                                    symbol = item.symbol,
-                                )
-                            }
                             CompositionLocalProvider(
                                 LocalGlassColors provides (pageChromeColors.value ?: glassColors),
                             ) {
@@ -1976,14 +1977,14 @@ class MainActivity : ComponentActivity() {
                                     selectedKey = selectedNavigationItem,
                                     onExpand = navigationScroll::expand,
                                     onSelected = selectNavigationItem,
-                                    onSearchClick = { openSearchTab(true) },
+                                    onSearchClick = openSearchTabFocused,
                                     backdrop = bottomControlsBackdrop,
                                     horizontal = horizontalBarActive,
                                     mergeSearch = mergeNavigationSearch,
                                     accessoryLayout = accessoryLayout?.takeIf { it.inline && !playerDismissed },
                                     horizontalMargin = bottomNavigationHorizontalMargin,
                                     bottomMargin = navigationBottomMargin,
-                                    onSearchBoundsChanged = { adaptiveNavigation.tabBarBounds.value = it },
+                                    onSearchBoundsChanged = onSearchBoundsChanged,
                                 )
                             }
                         }
@@ -2181,17 +2182,17 @@ class MainActivity : ComponentActivity() {
 
 }
 
-/** Ignore volatile persistence keys so tab taps and playback snapshots do not recompose app chrome. */
+/** Ignore volatile persistence keys so playback snapshots do not recompose app chrome. */
 private fun sameObservedAppPreferences(old: Preferences, new: Preferences): Boolean {
     if (old === new) return true
     val oldMap = old.asMap()
     val newMap = new.asMap()
     for ((key, value) in oldMap) {
-        if (key == LastSelectedTabKey || key == PlaybackSnapshotKey) continue
+        if (key == PlaybackSnapshotKey) continue
         if (newMap[key] != value) return false
     }
     for (key in newMap.keys) {
-        if (key == LastSelectedTabKey || key == PlaybackSnapshotKey) continue
+        if (key == PlaybackSnapshotKey) continue
         if (key !in oldMap) return false
     }
     return true
@@ -2340,22 +2341,37 @@ private fun AnimatedBottomNavigationRow(
     bottomMargin: Dp,
     onSearchBoundsChanged: (androidx.compose.ui.geometry.Rect) -> Unit = {},
 ) {
+    val searchLabel = stringResource(R.string.app_tab_search)
+    val trailingItem = remember(searchLabel) {
+        GlasmioTabItem(Index.Search, searchLabel, SfSymbol.Search)
+    }
+    val onTabSelected = remember(onSearchClick, onSelected) {
+        { item: Index -> if (item == Index.Search) onSearchClick() else onSelected(item) }
+    }
+    val onItemBoundsChanged = remember(onSearchBoundsChanged) {
+        { key: Index, bounds: androidx.compose.ui.geometry.Rect ->
+            if (key == Index.Search) onSearchBoundsChanged(bounds)
+        }
+    }
+    val onExpandedMainWidthChanged = remember(accessoryLayout) {
+        accessoryLayout?.let { layout ->
+            { width: Int -> layout.expandedTabWidth.intValue = width }
+        }
+    }
     MeiloXBottomNavigationBar(
         horizontal = horizontal,
         items = items,
         detachTrailingItem = !mergeSearch,
-        trailingItem = GlasmioTabItem(Index.Search, stringResource(R.string.app_tab_search), SfSymbol.Search),
+        trailingItem = trailingItem,
         selectedKey = selectedKey,
         onExpand = onExpand,
-        onSelected = { item -> if (item == Index.Search) onSearchClick() else onSelected(item) },
-        onReselect = { item -> if (item == Index.Search) onSearchClick() else onSelected(item) },
+        onSelected = onTabSelected,
+        onReselect = onTabSelected,
         compactProgress = compactProgress,
         backdrop = backdrop,
-        onItemBoundsChanged = { key, bounds -> if (key == Index.Search) onSearchBoundsChanged(bounds) },
+        onItemBoundsChanged = onItemBoundsChanged,
         horizontalAccessorySpace = accessoryLayout?.reservedSpace ?: 0.dp,
-        onExpandedMainWidthChanged = accessoryLayout?.let { layout ->
-            { width -> layout.expandedTabWidth.intValue = width }
-        },
+        onExpandedMainWidthChanged = onExpandedMainWidthChanged,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = horizontalMargin)

@@ -76,26 +76,28 @@ internal fun sourceProfileClick(viewModel: SourceProfileViewModel, providerId: S
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var pending by remember { mutableStateOf<Job?>(null) }
-    return open@{
-        if (pending?.isActive == true) return@open
-        val origin = nav.backStack.lastOrNull()
-        pending = scope.launch {
-            val feedback = launch {
-                delay(300)
-                if (nav.backStack.lastOrNull() === origin) {
-                    android.widget.Toast.makeText(context, R.string.account_profile_loading, android.widget.Toast.LENGTH_SHORT).show()
+    return remember(viewModel, providerId, nav, context, scope) {
+        open@{
+            if (pending?.isActive == true) return@open
+            val origin = nav.backStack.lastOrNull()
+            pending = scope.launch {
+                val feedback = launch {
+                    delay(300)
+                    if (nav.backStack.lastOrNull() === origin) {
+                        android.widget.Toast.makeText(context, R.string.account_profile_loading, android.widget.Toast.LENGTH_SHORT).show()
+                    }
                 }
+                val profile = try {
+                    viewModel.awaitAccountEntry(providerId)
+                } finally {
+                    feedback.cancel()
+                } ?: return@launch
+                if (nav.backStack.lastOrNull() !== origin) return@launch
+                if (profile.error != null) viewModel.refresh()
+                val screen = sourceProfileFeatureScreen(profile)
+                if (screen != null) screen.navigate(nav) { addQuery("providerId", Uri.encode(providerId)) }
+                else Screen.SourceAccount.navigate(nav) { addPath(Uri.encode(providerId)) }
             }
-            val profile = try {
-                viewModel.awaitAccountEntry(providerId)
-            } finally {
-                feedback.cancel()
-            } ?: return@launch
-            if (nav.backStack.lastOrNull() !== origin) return@launch
-            if (profile.error != null) viewModel.refresh()
-            val screen = sourceProfileFeatureScreen(profile)
-            if (screen != null) screen.navigate(nav) { addQuery("providerId", Uri.encode(providerId)) }
-            else Screen.SourceAccount.navigate(nav) { addPath(Uri.encode(providerId)) }
         }
     }
 }

@@ -9,10 +9,6 @@ import com.ljyh.mei.R
 import com.ljyh.mei.playback.PlayMode
 import com.materialkolor.scheme.DynamicScheme
 
-val LastHomePageTime = longPreferencesKey("lastHomePageTime")
-val LastHomePageData_1 = stringPreferencesKey("lastHomePageData_1")
-val LastHomePageData_2 = stringPreferencesKey("lastHomePageData_2")
-
 val UserIdKey = stringPreferencesKey("userId")
 val UserNicknameKey = stringPreferencesKey("userNickname")
 val UserAvatarUrlKey = stringPreferencesKey("userAvatarUrl")
@@ -180,12 +176,6 @@ enum class PlaylistCoverStyle {
     Cover,
     FirstSongImage,
     Combination
-}
-
-enum class LyricTextAlignment {
-    Left,
-    Center,
-    Right
 }
 
 enum class MusicQuality(val text: String, val explanation: String, val labelRes: Int) {

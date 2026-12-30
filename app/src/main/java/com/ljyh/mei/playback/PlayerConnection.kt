@@ -123,24 +123,31 @@ class PlayerConnection(
     }
 
 
+    private val privateFmModeJob: Job
+    private val fmModeActiveJob: Job
+
     init {
         player.addListener(this)
         updateAllStates()
-        scope.launch {
-            context.dataStore.data.map { it[PrivateFmModeKey] to it[PrivateFmSceneKey] }
-                .distinctUntilChanged().collect { (savedCode, sceneValue) ->
-                val savedMode = PrivateFmMode.entries.firstOrNull {
-                    it.storageKey == savedCode
-                } ?: PrivateFmMode.DEFAULT
-                val scene = PrivateFmScene.decode(sceneValue)
-                service.queueManager.setPrivateFmMode(
-                    savedMode.takeUnless { it == PrivateFmMode.SCENE && scene == null } ?: PrivateFmMode.DEFAULT,
-                    scene,
-                    refreshActiveSession = false,
-                )
-            }
+        privateFmModeJob = scope.launch {
+            context.dataStore.data
+                .map { it[PrivateFmModeKey] to it[PrivateFmSceneKey] }
+                .distinctUntilChanged()
+                .collect { (savedCode, sceneValue) ->
+                    val savedMode = PrivateFmMode.entries.firstOrNull {
+                        it.storageKey == savedCode
+                    } ?: PrivateFmMode.DEFAULT
+                    val scene = PrivateFmScene.decode(sceneValue)
+                    service.queueManager.setPrivateFmMode(
+                        savedMode.takeUnless { it == PrivateFmMode.SCENE && scene == null } ?: PrivateFmMode.DEFAULT,
+                        scene,
+                        refreshActiveSession = false,
+                    )
+                }
         }
-        scope.launch { service.queueManager.fmModeActive.collect { isFMMode.value = it } }
+        fmModeActiveJob = scope.launch {
+            service.queueManager.fmModeActive.collect { isFMMode.value = it }
+        }
     }
 
     private fun updateAllStates() {
@@ -409,6 +416,8 @@ class PlayerConnection(
     fun dispose() {
         shuffleModeJob.cancel()
         previousPlaybackJob.cancel()
+        privateFmModeJob.cancel()
+        fmModeActiveJob.cancel()
         qualityChangeJob?.cancel()
         qualityChangeJob = null
         player.removeListener(this)

@@ -1,5 +1,7 @@
 package com.ljyh.mei.ui.screen.source
 
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.*
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalContext
@@ -70,7 +72,8 @@ internal fun SourceTrackActions(
     canDetachShareBackdrop: (() -> Boolean)? = null,
 ) {
     val context = LocalContext.current
-    val playerViewModel: PlayerViewModel = hiltViewModel()
+    val activity = LocalActivity.current as? ComponentActivity
+    val playerViewModel: PlayerViewModel = if (activity != null) hiltViewModel(activity) else hiltViewModel()
     var share by remember { mutableStateOf<MediaMetadata?>(null) }
     var playlistTrack by remember { mutableStateOf<TrackRef?>(null) }
     selection?.let { selected ->

@@ -50,7 +50,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -204,6 +203,14 @@ import com.ljyh.mei.ui.navigation.rememberMeiloXTitleCollapseState
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioHeaderScrollEdgeState
 import com.ljyh.mei.ui.screen.main.home.HomeShimmer
 
+private val SourcePillShape = ContinuousRoundedRectangle(50)
+private val SourceDiscoverFeaturedShape = ContinuousRoundedRectangle(22.dp)
+private val SourceDiscoverCardShape = ContinuousRoundedRectangle(16.dp)
+private val SourceDiscoverFeaturedScrim = Brush.verticalGradient(
+    listOf(Color.Transparent, Color.Black.copy(alpha = .72f)),
+    startY = 280f,
+)
+
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun SourceFeedScreen(
@@ -231,7 +238,11 @@ fun SourceFeedScreen(
     val bottom = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding()
     val play = rememberSourceQueuePlayer("source-feed:$selectedId:${kind.name}", title)
     val choices = remember(providers) { browsableProviders(providers) }
-    val categories = state.categories.takeIf { state.providerId == selectedId }.orEmpty()
+    val choiceOptions = remember(choices) { choices.map { it.id to it.displayName } }
+    val categories = remember(state.categories, state.providerId, selectedId) {
+        state.categories.takeIf { state.providerId == selectedId }.orEmpty()
+    }
+    val categoryOptions = remember(categories) { categories.map { it.id to it.title } }
     var loadingCard by remember(selectedId, categoryId) { mutableStateOf<String?>(null) }
     var cardJob by remember { mutableStateOf<Job?>(null) }
     var actionGeneration by remember { mutableStateOf(0L) }
@@ -266,8 +277,8 @@ fun SourceFeedScreen(
                     val items = tracks.map { track -> track.toMediaMetadata().copy(isPodcast = episode).toMediaItem().let { it.mediaId to it } }
                     player?.playQueue(ListQueue(id = "source-home:$selectedId:${card.id}", title = card.title, items = items, startIndex = 0))
                 } catch (cancelled: CancellationException) { throw cancelled
-                } catch (_: Exception) { Toast.makeText(context, R.string.load_failed, Toast.LENGTH_SHORT).show()
-                } finally { if (generation == actionGeneration) loadingCard = null }
+                } catch (_: Exception) { Toast.makeText(context, R.string.load_failed, Toast.LENGTH_SHORT).show() }
+                finally { if (generation == actionGeneration) loadingCard = null }
             }
         }
     }
@@ -281,126 +292,124 @@ fun SourceFeedScreen(
     // Local function references can compare equal even when their captured source or player changes.
     val currentOpenCard = rememberUpdatedState<(SourceFeedCard) -> Unit> { card -> openCard(card) }
     val onActionCard = remember { { card: SourceFeedCard -> currentOpenCard.value(card) } }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val feedMaxWidth = maxWidth
-        val device = rememberDeviceInfo()
-        val discoverColumns = if (device.isTablet) ((maxWidth - 20.dp) / 176.dp).toInt().coerceAtLeast(1) else 2
-        val refreshing = state.providerId == selectedId && state.refreshing
-        val showHomeShimmer = kind == FeedKind.HOME && (state.providerId != selectedId || state.loading && state.sections.isEmpty())
-        val showsLargeTitle = !device.usesWideLayout
-        val collapseState = rememberMeiloXTitleCollapseState(listState, showsLargeTitle)
-        val scrollEdgeState = rememberGlasmioHeaderScrollEdgeState(listState)
-        val collapseProvider = remember(collapseState) { { collapseState.value } }
-        val scrollEdgeProvider = remember(scrollEdgeState) { { scrollEdgeState.value } }
-        registerMeiloXNavigationViewport(listState)
-        MeiloXPinnedPage(
-            title = title,
-            scrollBarState = if (showHomeShimmer) null else listState,
-            onNavigateBack = if (isNavigationTab) null else ({ nav.navigateUp() }),
-            bottomPadding = bottom,
-            collapseProgressProvider = collapseProvider,
-            topBarBlurProgressProvider = scrollEdgeProvider,
-            backgroundColor = if (glassColors.isDark) glassColors.groupedBackground else Color.White,
-            actions = {
-                val openMvFeed = com.ljyh.mei.ui.screen.mv.LocalOpenMvFeed.current
-                listOfNotNull(
-                    if (providerId == null) sourceOptionsHeaderAction("source-feed-provider", "music.note.list", stringResource(R.string.source_choose), selectedId,
-                        choices.map { it.id to it.displayName }, viewModel::selectProvider) else null,
-                    if (kind != FeedKind.DISCOVER && categories.isNotEmpty()) sourceOptionsHeaderAction(
-                        "source-feed-category", "line.3.horizontal.decrease", stringResource(R.string.source_feed_categories), categoryId ?: categories.first().id,
-                        categories.map { it.id to it.title },
-                        { categoryId = it.takeIf(String::isNotEmpty) },
-                    ) else null,
-                    if (isNavigationTab && (kind == FeedKind.HOME || kind == FeedKind.DISCOVER)) {
-                        val mvFeedTitle = stringResource(R.string.mv_feed_title)
-                        meiloxHeaderAction(
-                            key = "source-mv-feed",
+    val device = rememberDeviceInfo()
+    val feedMaxWidth = device.screenWidthDp.dp
+    val discoverColumns = if (device.isTablet) ((feedMaxWidth - 20.dp) / 176.dp).toInt().coerceAtLeast(1) else 2
+    val refreshing = state.providerId == selectedId && state.refreshing
+    val showHomeShimmer = kind == FeedKind.HOME && (state.providerId != selectedId || state.loading && state.sections.isEmpty())
+    val showsLargeTitle = !device.usesWideLayout
+    val collapseState = rememberMeiloXTitleCollapseState(listState, showsLargeTitle)
+    val scrollEdgeState = rememberGlasmioHeaderScrollEdgeState(listState)
+    val collapseProvider = remember(collapseState) { { collapseState.value } }
+    val scrollEdgeProvider = remember(scrollEdgeState) { { scrollEdgeState.value } }
+    registerMeiloXNavigationViewport(listState)
+    MeiloXPinnedPage(
+        title = title,
+        scrollBarState = if (showHomeShimmer) null else listState,
+        onNavigateBack = if (isNavigationTab) null else ({ nav.navigateUp() }),
+        bottomPadding = bottom,
+        collapseProgressProvider = collapseProvider,
+        topBarBlurProgressProvider = scrollEdgeProvider,
+        backgroundColor = if (glassColors.isDark) glassColors.groupedBackground else Color.White,
+        actions = {
+            val openMvFeed = com.ljyh.mei.ui.screen.mv.LocalOpenMvFeed.current
+            listOfNotNull(
+                if (providerId == null) sourceOptionsHeaderAction("source-feed-provider", "music.note.list", stringResource(R.string.source_choose), selectedId,
+                    choiceOptions, viewModel::selectProvider) else null,
+                if (kind != FeedKind.DISCOVER && categories.isNotEmpty()) sourceOptionsHeaderAction(
+                    "source-feed-category", "line.3.horizontal.decrease", stringResource(R.string.source_feed_categories), categoryId ?: categories.first().id,
+                    categoryOptions,
+                    { categoryId = it.takeIf(String::isNotEmpty) },
+                ) else null,
+                if (isNavigationTab && (kind == FeedKind.HOME || kind == FeedKind.DISCOVER)) {
+                    val mvFeedTitle = stringResource(R.string.mv_feed_title)
+                    meiloxHeaderAction(
+                        key = "source-mv-feed",
+                        contentDescription = mvFeedTitle,
+                        onClick = openMvFeed,
+                        overflowSystemName = "play.rectangle.fill",
+                    ) {
+                        SfIcon(
+                            systemName = "play.rectangle.fill",
                             contentDescription = mvFeedTitle,
-                            onClick = openMvFeed,
-                            overflowSystemName = "play.rectangle.fill",
-                        ) {
-                            SfIcon(
-                                systemName = "play.rectangle.fill",
-                                contentDescription = mvFeedTitle,
-                                size = 18.dp,
-                                tint = glassColors.content,
+                            size = 18.dp,
+                            tint = glassColors.content,
+                        )
+                    }
+                } else null,
+                if (isNavigationTab) globalProfileHeaderAction() else null,
+            )
+        },
+    ) { padding ->
+        GlasmioPullToRefreshBox(
+            modifier = Modifier.fillMaxSize().glasmioHorizontalEdgeToEdge(),
+            isRefreshing = refreshing,
+            indicatorPadding = glasmioHorizontalContentPadding(PaddingValues(top = padding.calculateTopPadding())),
+            onRefresh = { viewModel.refreshOnPull(feedRequest, selectedId) },
+        ) {
+            if (showHomeShimmer) {
+                HomeShimmer(PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + HomeSectionSpacing))
+            } else LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = glasmioHorizontalContentPadding(PaddingValues(
+                    top = padding.calculateTopPadding() - if (kind == FeedKind.HOME) 4.dp else 0.dp,
+                    bottom = padding.calculateBottomPadding() + if (kind == FeedKind.HOME) HomeSectionSpacing else 0.dp,
+                )),
+                verticalArrangement = Arrangement.spacedBy(if (kind == FeedKind.DISCOVER) 16.dp else HomeSectionSpacing),
+            ) {
+                if (showsLargeTitle) item("source-feed-title") {
+                    val titlePlacement = if (kind == FeedKind.HOME) Modifier.padding(horizontal = 16.dp)
+                        else Modifier.offset(y = (-10).dp).padding(horizontal = 16.dp, vertical = 6.dp)
+                    Text(
+                        title, style = IosTypography.largeTitle, color = glassColors.content,
+                        modifier = Modifier.meiloxLargeTitleMotion(collapseState).then(titlePlacement),
+                    )
+                }
+                if (kind == FeedKind.DISCOVER && categories.isNotEmpty()) item("source-feed-categories") {
+                    LazyRow(Modifier.fillMaxWidth().glasmioHorizontalEdgeToEdge().swipeBackExcluded(), contentPadding = glasmioHorizontalContentPadding(PaddingValues(horizontal = 16.dp)),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(categories, key = { it.id }) { category ->
+                            val selected = category.id == (categoryId ?: categories.first().id)
+                            Text(category.title, style = IosTypography.subheadline,
+                                color = if (selected) Color.White else glassColors.content,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                modifier = Modifier.clip(SourcePillShape)
+                                    .background(if (selected) MaterialTheme.colorScheme.primary else glassColors.groupedBackground)
+                                    .clickable { categoryId = category.id.takeIf(String::isNotEmpty) }
+                                    .padding(horizontal = 15.dp, vertical = 7.dp))
+                        }
+                    }
+                }
+                if (state.providerId == selectedId) {
+                    if (kind == FeedKind.DISCOVER) {
+                        sourceDiscoverItems(state.sections, discoverColumns, !device.isTablet, { navigateSourceContent(nav, it) }, play,
+                            { track, anchor -> selection.value = track to anchor }, onActionCard, loadingCard, trackMenuAnchor)
+                    } else state.sections.forEachIndexed { index, section ->
+                        item(key = "source-feed:${state.providerId}:${section.id}") {
+                            val resolvedSection = remember(section, index, greeting) {
+                                if (index == 0 && section.layout == SourceFeedLayout.HERO) section.copy(title = greeting) else section
+                            }
+                            SourceFeedSectionContent(
+                                resolvedSection,
+                                onOpen = onOpenContent,
+                                onPlay = play,
+                                onMore = onMoreTrack,
+                                onAction = onActionCard,
+                                loadingCard = loadingCard,
+                                homeTrackRows = kind == FeedKind.HOME,
+                                menuAnchorState = trackMenuAnchor,
+                                availableWidth = feedMaxWidth,
                             )
                         }
-                    } else null,
-                    if (isNavigationTab) globalProfileHeaderAction() else null,
-                )
-            },
-        ) { padding ->
-            GlasmioPullToRefreshBox(
-                modifier = Modifier.fillMaxSize().glasmioHorizontalEdgeToEdge(),
-                isRefreshing = refreshing,
-                indicatorPadding = glasmioHorizontalContentPadding(PaddingValues(top = padding.calculateTopPadding())),
-                onRefresh = { viewModel.refreshOnPull(feedRequest, selectedId) },
-            ) {
-                if (showHomeShimmer) {
-                    HomeShimmer(PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + HomeSectionSpacing))
-                } else LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = glasmioHorizontalContentPadding(PaddingValues(
-                        top = padding.calculateTopPadding() - if (kind == FeedKind.HOME) 4.dp else 0.dp,
-                        bottom = padding.calculateBottomPadding() + if (kind == FeedKind.HOME) HomeSectionSpacing else 0.dp,
-                    )),
-                    verticalArrangement = Arrangement.spacedBy(if (kind == FeedKind.DISCOVER) 16.dp else HomeSectionSpacing),
-                ) {
-                    if (showsLargeTitle) item("source-feed-title") {
-                        val titlePlacement = if (kind == FeedKind.HOME) Modifier.padding(horizontal = 16.dp)
-                            else Modifier.offset(y = (-10).dp).padding(horizontal = 16.dp, vertical = 6.dp)
-                        Text(
-                            title, style = IosTypography.largeTitle, color = glassColors.content,
-                            modifier = Modifier.meiloxLargeTitleMotion(collapseState).then(titlePlacement),
-                        )
                     }
-                    if (kind == FeedKind.DISCOVER && categories.isNotEmpty()) item("source-feed-categories") {
-                        LazyRow(Modifier.fillMaxWidth().glasmioHorizontalEdgeToEdge().swipeBackExcluded(), contentPadding = glasmioHorizontalContentPadding(PaddingValues(horizontal = 16.dp)),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(categories, key = { it.id }) { category ->
-                                val selected = category.id == (categoryId ?: categories.first().id)
-                                Text(category.title, style = IosTypography.subheadline,
-                                    color = if (selected) Color.White else glassColors.content,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    modifier = Modifier.clip(ContinuousRoundedRectangle(50))
-                                        .background(if (selected) MaterialTheme.colorScheme.primary else glassColors.groupedBackground)
-                                        .clickable { categoryId = category.id.takeIf(String::isNotEmpty) }
-                                        .padding(horizontal = 15.dp, vertical = 7.dp))
-                            }
-                        }
-                    }
-                    if (state.providerId == selectedId) {
-                        if (kind == FeedKind.DISCOVER) {
-                            sourceDiscoverItems(state.sections, discoverColumns, !device.isTablet, { navigateSourceContent(nav, it) }, play,
-                                { track, anchor -> selection.value = track to anchor }, onActionCard, loadingCard, trackMenuAnchor)
-                        } else state.sections.forEachIndexed { index, section ->
-                            item(key = "source-feed:${state.providerId}:${section.id}") {
-                                val resolvedSection = remember(section, index, greeting) {
-                                    if (index == 0 && section.layout == SourceFeedLayout.HERO) section.copy(title = greeting) else section
-                                }
-                                SourceFeedSectionContent(
-                                    resolvedSection,
-                                    onOpen = onOpenContent,
-                                    onPlay = play,
-                                    onMore = onMoreTrack,
-                                    onAction = onActionCard,
-                                    loadingCard = loadingCard,
-                                    homeTrackRows = kind == FeedKind.HOME,
-                                    menuAnchorState = trackMenuAnchor,
-                                    availableWidth = feedMaxWidth,
-                                )
-                            }
-                        }
-                        sourceBrowseStatus(state, state.sections.sumOf { if (it.cards.isNotEmpty()) it.cards.size else it.items.size },
-                            emptyText = emptyFeedText,
-                            horizontalPadding = HomeRowHorizontalPadding,
-                            onRetry = viewModel::refresh, onLoadMore = viewModel::loadMore,
-                            onConfigure = { openSourceConfiguration(viewModel.pluginId(), nav) },
-                        )
-                    } else item("source-feed-switching") { SourceBrowseLoading() }
-                }
+                    sourceBrowseStatus(state, state.sections.sumOf { if (it.cards.isNotEmpty()) it.cards.size else it.items.size },
+                        emptyText = emptyFeedText,
+                        horizontalPadding = HomeRowHorizontalPadding,
+                        onRetry = viewModel::refresh, onLoadMore = viewModel::loadMore,
+                        onConfigure = { openSourceConfiguration(viewModel.pluginId(), nav) },
+                    )
+                } else item("source-feed-switching") { SourceBrowseLoading() }
             }
         }
     }
@@ -623,9 +632,9 @@ private fun LazyListScope.sourceDiscoverItems(
 @Composable
 private fun SourceDiscoverCard(item: SourceItem, featured: Boolean, onClick: () -> Unit) {
     if (featured) {
-        Box(Modifier.fillMaxWidth().aspectRatio(1.12f).clip(ContinuousRoundedRectangle(22.dp)).clickable(onClick = onClick)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1.12f).clip(SourceDiscoverFeaturedShape).clickable(onClick = onClick)) {
             AsyncImage(item.artworkUrl, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .72f)), startY = 280f)))
+            Box(Modifier.fillMaxSize().background(SourceDiscoverFeaturedScrim))
             SfIcon("music.note", null, Modifier.align(Alignment.TopStart).padding(18.dp), tint = Color.White, size = 38.dp, weight = FontWeight.Bold)
             Column(Modifier.align(Alignment.BottomStart).padding(18.dp)) {
                 val playlist = (item as? SourceItem.PlaylistItem)?.playlist
@@ -642,12 +651,11 @@ private fun SourceDiscoverCard(item: SourceItem, featured: Boolean, onClick: () 
         val track = (item as? SourceItem.TrackItem)?.track
         val alternateVersion = trackAlternateVersionAction(track?.ref, item.title, track?.hasAlternateVersion == true)
         Column(Modifier.fillMaxWidth().clickable(onClick = alternateVersion?.onRowClick ?: onClick)) {
-            val shape = ContinuousRoundedRectangle(16.dp)
-            Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(shape).homeArtworkBorder(shape)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(SourceDiscoverCardShape).homeArtworkBorder(SourceDiscoverCardShape)) {
                 AsyncImage(item.artworkUrl, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 (item as? SourceItem.PlaylistItem)?.playlist?.playCount?.let { count ->
                     Row(Modifier.align(Alignment.TopEnd).padding(6.dp)
-                        .background(Color.Black.copy(alpha = 0.42f), ContinuousRoundedRectangle(50))
+                        .background(Color.Black.copy(alpha = 0.42f), SourcePillShape)
                         .padding(horizontal = 7.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                         SfIcon("play.fill", null, tint = Color.White, size = 11.dp)
                         Spacer(Modifier.width(3.dp))
@@ -779,6 +787,7 @@ fun SourceLibraryScreen(
     }
     val bottom = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding()
     val choices = remember(providers) { libraryProviders(providers) }
+    val choiceOptions = remember(choices) { choices.map { it.id to it.displayName } }
     val landscape = rememberDeviceInfo().usesWideLayout
     val collectionHorizontalPadding = if (landscape) 32.dp else 16.dp
     val collectionRowPadding = if (landscape) 0.dp else 4.dp
@@ -851,7 +860,7 @@ fun SourceLibraryScreen(
             horizontalContentPadding = 0.dp, largeTitleHorizontalPadding = 20.dp,
             verticalArrangement = Arrangement.spacedBy(0.dp), backgroundColor = appleMusicLibraryBackground(),
             onNavigateBack = if (isNavigationTab) null else ({ nav.navigateUp() }), actions = { listOfNotNull(
-                sourceOptionsHeaderAction("source-library-provider", "music.note.list", stringResource(R.string.source_choose), selectedId, choices.map { it.id to it.displayName }, selectProvider),
+                sourceOptionsHeaderAction("source-library-provider", "music.note.list", stringResource(R.string.source_choose), selectedId, choiceOptions, selectProvider),
                 if (isNavigationTab) globalProfileHeaderAction() else null) }) {
             categories.forEachIndexed { index, pageItem ->
                 val followedArtists = pageItem == LibraryPage.Artists
@@ -921,7 +930,7 @@ fun SourceLibraryScreen(
             onNavigateBack = if (isNavigationTab) null else ({ nav.navigateUp() }),
             actions = { listOfNotNull(
                 sourceOptionsHeaderAction("source-library-provider", "music.note.list", stringResource(R.string.source_choose), selectedId,
-                    choices.map { it.id to it.displayName }, selectProvider),
+                    choiceOptions, selectProvider),
                 if (isNavigationTab) globalProfileHeaderAction() else null) }) {
             if (category == null) item("signed-out-downloads") {
                 GlasmioGroupedList {
@@ -1132,7 +1141,7 @@ fun SourceLibraryScreen(
         topBarBlurProgressProvider = scrollEdgeProvider,
         onNavigateBack = if (isNavigationTab) null else ({ nav.navigateUp() }),
         actions = { listOfNotNull(
-            sourceOptionsHeaderAction("source-library-provider", "music.note.list", stringResource(R.string.source_choose), selectedId, choices.map { it.id to it.displayName }, selectProvider),
+            sourceOptionsHeaderAction("source-library-provider", "music.note.list", stringResource(R.string.source_choose), selectedId, choiceOptions, selectProvider),
             if (page == LibraryPage.Playlists && PlaylistEditAction.CREATE in (provider as? PlaylistEditCapability)?.playlistEditActions.orEmpty()) meiloxHeaderAction("source-library-create", "新建歌单", { navigateSourcePlaylistEditor(nav, selectedId) }) { SfIcon("plus", null) } else null,
             if (page == LibraryPage.Cloud && cloudViewModel != null && cloudState?.canUpload == true) meiloxHeaderAction("source-library-upload", stringResource(R.string.cloud_upload),
                 { cloudViewModel.upload() }, enabled = cloudState?.isUploading != true) { SfIcon("arrow.up.circle.fill", null) } else null,
@@ -1141,6 +1150,7 @@ fun SourceLibraryScreen(
             if (isNavigationTab) globalProfileHeaderAction(shareContent) else null) }) { contentPadding ->
         Box(Modifier.fillMaxSize()) {
             val columns = (rememberDeviceInfo().screenWidthDp.dp / 180.dp).toInt().coerceAtLeast(2)
+            val filteredAlbumRows = remember(filtered, columns) { filtered.chunked(columns) }
             LibraryCollectionRefresh(
                 enabled = hasCoreCollection || mergePodcasts || cloudViewModel != null || historyViewModel != null,
                 isRefreshing = pullRefreshing && collectionLoading,
@@ -1240,7 +1250,7 @@ fun SourceLibraryScreen(
                         if (mergePodcasts && hasCoreCollection) item("source-library-albums-heading") {
                             Box(Modifier.padding(bottom = 12.dp)) { LibraryCollectionHeading(stringResource(R.string.library_page_albums)) }
                         }
-                        items(filtered.chunked(columns), key = { row -> "source-library-grid:${row.first().ref}" }) { row ->
+                        items(filteredAlbumRows, key = { row -> "source-library-grid:${row.first().ref}" }) { row ->
                             Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                                 row.forEach { item -> LibraryGridItem(title = item.title, subtitle = when (item) {
                                     is SourceItem.AlbumItem -> item.album.artists.joinToString(" / ") { it.name }

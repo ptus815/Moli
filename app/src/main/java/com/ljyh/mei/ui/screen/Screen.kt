@@ -72,7 +72,6 @@ sealed class Screen(val route:String) {
     data object SongRecognition: Screen("song_recognition")
     data object Comment: Screen("comment")
     data object SongWiki: Screen("song_wiki")
-    data object Test:Screen("test")
     data object About: Screen("about")
     data object Log: Screen("log")
 

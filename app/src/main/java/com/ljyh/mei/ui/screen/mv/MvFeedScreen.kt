@@ -43,8 +43,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -101,6 +99,7 @@ import com.ljyh.mei.source.mv.MvRepository
 import com.ljyh.mei.source.mv.MvUiState
 import com.ljyh.mei.source.mv.NETEASE_REFERER
 import com.ljyh.mei.source.mv.formatMvPlayCount
+import com.ljyh.mei.ui.component.player.component.MvMiniScrubber
 import com.ljyh.mei.ui.local.LocalPlayerConnection
 import com.ljyh.mei.utils.TimeUtils.makeTimeString
 import io.github.neoruaa.glasmio.icons.SfIcon
@@ -338,8 +337,6 @@ fun MvFeedOverlay(
         }
     }
 
-    val safeInsets = WindowInsets.statusBars.union(WindowInsets.navigationBars).union(WindowInsets.displayCutout)
-
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -415,7 +412,6 @@ fun MvFeedOverlay(
                         activeStreamLabel = if (isSettled) activeStream?.label else null,
                         canCycleQuality = isSettled && (mvInfo?.streams?.size ?: 0) > 1,
                         accentColor = Color.White,
-                        safeInsets = safeInsets,
                         onTapSurface = {
                             if (isLandscape) {
                                 chromeVisible = !chromeVisible
@@ -513,7 +509,6 @@ private fun MvFeedPageItem(
     activeStreamLabel: String?,
     canCycleQuality: Boolean,
     accentColor: Color,
-    safeInsets: WindowInsets,
     onTapSurface: () -> Unit,
     onDoubleTap: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -791,10 +786,9 @@ private fun MvFeedProgressBar(
     val maxDuration = totalDurationMs.coerceAtLeast(1L)
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-        @Suppress("DEPRECATION")
-        Slider(
+        MvMiniScrubber(
             value = shownPosition.coerceIn(0L, maxDuration).toFloat(),
+            valueRange = 0f..maxDuration.toFloat(),
             onValueChange = {
                 isScrubbing = true
                 scrubPositionMs = it.toLong()
@@ -804,15 +798,10 @@ private fun MvFeedProgressBar(
                 currentPositionMs = scrubPositionMs
                 isScrubbing = false
             },
-            valueRange = 0f..maxDuration.toFloat(),
-            colors = SliderDefaults.colors(
-                thumbColor = Color.White,
-                activeTrackColor = accentColor,
-                inactiveTrackColor = Color.White.copy(alpha = 0.28f),
-            ),
-            modifier = Modifier.fillMaxWidth().height(24.dp),
+            activeColor = accentColor,
+            touchHeight = 24.dp,
+            modifier = Modifier.fillMaxWidth(),
         )
-        }
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,

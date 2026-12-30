@@ -51,10 +51,12 @@ fun LocalMusicScreen(
 ) {
     val navController = LocalNavController.current
     val context = LocalContext.current
-    val db = AppDatabase.getDatabase(context)
+    val db = remember(context) { AppDatabase.getDatabase(context) }
 
-    val localSongs by db.songDao().getLocalSongs().collectAsState(initial = emptyList())
-    val albums by db.songDao().getLocalAlbums().collectAsState(initial = emptyList())
+    val localSongsFlow = remember(db) { db.songDao().getLocalSongs() }
+    val albumsFlow = remember(db) { db.songDao().getLocalAlbums() }
+    val localSongs by localSongsFlow.collectAsState(initial = emptyList())
+    val albums by albumsFlow.collectAsState(initial = emptyList())
 
     val artists = remember(localSongs) {
         localSongs.flatMap { it.artist }.distinct().sorted()

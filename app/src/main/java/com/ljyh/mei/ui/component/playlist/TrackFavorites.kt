@@ -1,5 +1,7 @@
 package com.ljyh.mei.ui.component.playlist
 
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,7 +38,9 @@ internal fun rememberFavoriteTrackIds(ids: Set<Long>, enabled: Boolean = true): 
 
 @Composable
 private fun rememberSourceFavoriteTrackIds(refs: Set<TrackRef>): Set<String> {
-    val favorites = hiltViewModel<PlayerViewModel>().trackFavorites
+    val activity = LocalActivity.current as? ComponentActivity
+    val playerViewModel: PlayerViewModel = if (activity != null) hiltViewModel(activity) else hiltViewModel()
+    val favorites = playerViewModel.trackFavorites
     val likes by favorites.state.collectAsStateWithLifecycle()
     LaunchedEffect(favorites, refs, likes.generation) {
         if (refs.isNotEmpty()) favorites.load(refs)

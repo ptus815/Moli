@@ -12,6 +12,8 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 
 import android.text.format.DateUtils
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
@@ -250,7 +252,8 @@ fun LibraryMobileLayout(
     val isLandscape = rememberDeviceInfo().usesWideLayout
     val landscapeSongs = isLandscape && selectedPage == LibraryPage.Songs
     val catalogRows = selectedPage == LibraryPage.Songs || selectedPage == LibraryPage.Playlists
-    val playerViewModel: PlayerViewModel = hiltViewModel()
+    val activity = LocalActivity.current as? ComponentActivity
+    val playerViewModel: PlayerViewModel = if (activity != null) hiltViewModel(activity) else hiltViewModel()
     val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
     val showsAlbums = selectedPage == LibraryPage.Albums
     val showsPodcasts = selectedPage == LibraryPage.Podcasts || (mergeAlbumPodcasts && showsAlbums)

@@ -12,7 +12,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -82,6 +81,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+private val RecommendationCoverShape = ContinuousRoundedRectangle(8.dp)
+private val CategoryCardShape = ContinuousRoundedRectangle(14.dp)
+
 private data class SearchCategory(
     @param:StringRes val titleRes: Int,
     val label: String?,
@@ -126,7 +128,9 @@ fun SharedSearchLandingScreen(
     val navController = LocalNavController.current
     val bottomPaddingValues = LocalPlayerAwareWindowInsets.current.asPaddingValues()
     val podcastsEnabled by rememberPreference(PodcastsEnabledKey, true)
-    val categories = state.discovery?.categories.orEmpty().filterNot { it.kind == "podcasts" && !podcastsEnabled }
+    val categories = remember(state.discovery, podcastsEnabled) {
+        state.discovery?.categories.orEmpty().filterNot { it.kind == "podcasts" && !podcastsEnabled }
+    }
     val categoryStyles = searchCategories
     val colors = LocalGlassColors.current
     val context = LocalContext.current
@@ -135,22 +139,24 @@ fun SharedSearchLandingScreen(
     val history = remember(historyJson) { decodeSearchHistory(historyJson) }
     var showAllHistory by rememberSaveable { mutableStateOf(false) }
 
-    val isLandscape = rememberDeviceInfo().usesWideLayout
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val categorySpacing = if (isLandscape) 16.dp else 12.dp
-        val categoryColumns = if (isLandscape) {
-            ((maxWidth - IosPageHorizontalPadding * 2 + categorySpacing) / (164.dp + categorySpacing)).toInt().coerceIn(2, 5)
-        } else 2
-        MeiloXPinnedListPage(
-            title = stringResource(R.string.app_tab_search),
-            bottomPadding = 0.dp,
-            bottomPaddingValues = bottomPaddingValues,
-            horizontalContentPadding = 0.dp,
-            largeTitleHorizontalPadding = IosPageHorizontalPadding,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            actions = { listOfNotNull(sourceAction?.invoke()) },
-            onNavigateBack = onNavigateBack,
-        ) {
+    val device = rememberDeviceInfo()
+    val isLandscape = device.usesWideLayout
+    val maxWidth = device.screenWidthDp.dp
+    val categorySpacing = if (isLandscape) 16.dp else 12.dp
+    val categoryColumns = if (isLandscape) {
+        ((maxWidth - IosPageHorizontalPadding * 2 + categorySpacing) / (164.dp + categorySpacing)).toInt().coerceIn(2, 5)
+    } else 2
+    val categoryRows = remember(categories, categoryColumns) { categories.chunked(categoryColumns) }
+    MeiloXPinnedListPage(
+        title = stringResource(R.string.app_tab_search),
+        bottomPadding = 0.dp,
+        bottomPaddingValues = bottomPaddingValues,
+        horizontalContentPadding = 0.dp,
+        largeTitleHorizontalPadding = IosPageHorizontalPadding,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        actions = { listOfNotNull(sourceAction?.invoke()) },
+        onNavigateBack = onNavigateBack,
+    ) {
             if (history.isNotEmpty()) {
                 item(key = "search-history") {
                     SearchHistorySection(
@@ -258,7 +264,7 @@ fun SharedSearchLandingScreen(
                 )
             }
             items(
-                categories.chunked(categoryColumns),
+                categoryRows,
                 key = { row -> row.joinToString("-") { it.id } },
             ) { row ->
                 Row(
@@ -291,7 +297,6 @@ fun SharedSearchLandingScreen(
                 }
             }
         }
-    }
 }
 
 @Composable
@@ -341,7 +346,6 @@ private fun SearchRecommendationCard(
     cardSize: Dp,
     onClick: () -> Unit,
 ) {
-    val coverShape = ContinuousRoundedRectangle(8.dp)
     Column(
         modifier = Modifier.width(cardSize).clickable(onClick = onClick),
     ) {
@@ -351,7 +355,7 @@ private fun SearchRecommendationCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(coverShape).homeArtworkBorder(coverShape),
+                .clip(RecommendationCoverShape).homeArtworkBorder(RecommendationCoverShape),
             iconSize = 32.dp,
         )
         val subtitle = playlist.copywriter?.takeIf(String::isNotBlank)
@@ -372,11 +376,14 @@ private fun SearchCategoryCard(
     landscape: Boolean = false,
     onClick: () -> Unit,
 ) {
+    val backgroundBrush = remember(category.startColor, category.endColor) {
+        Brush.linearGradient(listOf(category.startColor, category.endColor))
+    }
     Box(
         modifier = modifier
             .aspectRatio(if (landscape) 16f / 9f else 1.55f)
-            .clip(ContinuousRoundedRectangle(14.dp))
-            .background(Brush.linearGradient(listOf(category.startColor, category.endColor)))
+            .clip(CategoryCardShape)
+            .background(backgroundBrush)
             .clickable(onClick = onClick),
     ) {
         SfIcon(

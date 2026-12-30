@@ -20,6 +20,8 @@ import kotlin.math.sin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 enum class EqualizerBand(val centerFrequency: Double, val title: String) {
@@ -56,25 +58,42 @@ class EqualizerConfigurationState(
     context: Context,
     scope: CoroutineScope,
 ) {
+    private data class RawEqualizerPreferences(
+        val enabled: Boolean?,
+        val preset: String?,
+        val preamp: Float?,
+        val bandGains: String?,
+    )
+
     private val current = AtomicReference(EqualizerConfiguration())
     private val observation: Job = scope.launch {
-        context.dataStore.data.collectLatest { preferences ->
-            val preset = preferences[EqualizerPresetKey]
-                ?.let { runCatching { EqualizerPreset.valueOf(it) }.getOrNull() }
-                ?: EqualizerPreset.Flat
-            val storedGains = preferences[EqualizerBandGainsKey]
-                ?.split(',')
-                ?.mapNotNull(String::toFloatOrNull)
-                ?.takeIf { it.size == EqualizerBand.entries.size }
-            current.set(
-                EqualizerConfiguration(
-                    enabled = preferences[EqualizerEnabledKey] ?: false,
-                    preamp = (preferences[EqualizerPreampKey] ?: preset.preamp).coerceIn(-12f, 6f),
-                    gains = (storedGains ?: preset.gains.takeIf { it.isNotEmpty() } ?: EqualizerPreset.Flat.gains)
-                        .map { it.coerceIn(-12f, 12f) },
-                ),
-            )
-        }
+        context.dataStore.data
+            .map { preferences ->
+                RawEqualizerPreferences(
+                    enabled = preferences[EqualizerEnabledKey],
+                    preset = preferences[EqualizerPresetKey],
+                    preamp = preferences[EqualizerPreampKey],
+                    bandGains = preferences[EqualizerBandGainsKey],
+                )
+            }
+            .distinctUntilChanged()
+            .collectLatest { raw ->
+                val preset = raw.preset
+                    ?.let { runCatching { EqualizerPreset.valueOf(it) }.getOrNull() }
+                    ?: EqualizerPreset.Flat
+                val storedGains = raw.bandGains
+                    ?.split(',')
+                    ?.mapNotNull(String::toFloatOrNull)
+                    ?.takeIf { it.size == EqualizerBand.entries.size }
+                current.set(
+                    EqualizerConfiguration(
+                        enabled = raw.enabled ?: false,
+                        preamp = (raw.preamp ?: preset.preamp).coerceIn(-12f, 6f),
+                        gains = (storedGains ?: preset.gains.takeIf { it.isNotEmpty() } ?: EqualizerPreset.Flat.gains)
+                            .map { it.coerceIn(-12f, 12f) },
+                    ),
+                )
+            }
     }
 
     fun snapshot(): EqualizerConfiguration = current.get()

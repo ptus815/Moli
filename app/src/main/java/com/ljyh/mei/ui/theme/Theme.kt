@@ -1,7 +1,5 @@
 package com.ljyh.mei.ui.theme
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.LocalContentColor
@@ -12,7 +10,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
@@ -71,23 +68,24 @@ fun MusicTheme(
     val letterSpacing = (savedLetterSpacing.takeIf { it.isFinite() }
         ?: DefaultInterfaceLetterSpacing).coerceIn(0f, MaxInterfaceLetterSpacing).sp
     val customFontName by rememberPreference(CustomFontKey, "")
-    val themeContext = LocalContext.current
-    val fontFamily = remember(customFontName, themeContext) {
+    val context = LocalContext.current
+    val fontFamily = remember(customFontName, context) {
         customFontFamily(
             customFontName.takeIf { it.isNotBlank() }
-                ?.let { java.io.File(themeContext.filesDir, "fonts/${it.substringBefore('?')}") },
+                ?.let { java.io.File(context.filesDir, "fonts/${it.substringBefore('?')}") },
+            cacheKey = customFontName,
         )
     }
     val typography = remember(letterSpacing, fontFamily) { appTypography(letterSpacing, fontFamily) }
-    // A source change must not expose an uncorrected frame of the previous cover color.
-    val animatedSeed by key(dynamicAccent) {
-        animateColorAsState(seedColor, tween(600), label = "iOS accent")
-    }
     // Only artwork-derived colors need correction. Preserve default and user-selected colors.
-    val accent = remember(animatedSeed, isDark, dynamicAccent) {
-        if (dynamicAccent) ColorExtractionUtils.themeAccentColor(animatedSeed, isDark) else animatedSeed
+    // Apply seedColor directly instead of animating per frame: Material3's LocalColorScheme is
+    // staticCompositionLocalOf, so frame-by-frame ColorScheme changes would recompose the whole app.
+    val accent = remember(seedColor, isDark, dynamicAccent) {
+        if (dynamicAccent) ColorExtractionUtils.themeAccentColor(seedColor, isDark) else seedColor
     }
-    val onAccent = if (dynamicAccent) ColorExtractionUtils.accentContentColor(accent) else Color.White
+    val onAccent = remember(accent, dynamicAccent) {
+        if (dynamicAccent) ColorExtractionUtils.accentContentColor(accent) else Color.White
+    }
     // Material3's ColorScheme uses reference equality and LocalColorScheme is staticCompositionLocalOf;
     // allocating a fresh scheme on recomposition invalidates the entire app subtree.
     val colorScheme = remember(isDark, accent, onAccent) {
@@ -130,7 +128,6 @@ fun MusicTheme(
             )
         }
     }
-    val context = LocalContext.current
     val symbolTypeface = remember(context) {
         sfProSymbolTypeface(context)
     }

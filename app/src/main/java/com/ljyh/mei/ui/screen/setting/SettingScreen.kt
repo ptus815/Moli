@@ -46,6 +46,13 @@ fun SettingScreen() {
     val profile by profileViewModel.state.collectAsState()
     val openAccount = sourceProfileClick(profileViewModel, profile.providerId)
     val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
+    val extensionScreens = androidx.compose.runtime.remember(profile.featureRoutes) {
+        listOf(
+            Triple(Screen.PrivateMessages, R.string.private_messages, "message"),
+            Triple(Screen.ListenTogether, R.string.listen_together, "person.2.wave.2"),
+            Triple(Screen.SongRecognition, R.string.song_recognition, "waveform.badge.magnifyingglass"),
+        ).filter { it.first.route in profile.featureRoutes }
+    }
     MeiloXPinnedListPage(
         title = stringResource(R.string.settings),
         bottomPadding = insets.calculateBottomPadding(),
@@ -80,16 +87,13 @@ fun SettingScreen() {
                 SettingsEntry(stringResource(R.string.settings_widgets), "widget.large") { Screen.Widgets.navigate(navController) }
             }
         }
-        val extensionScreens = listOf(
-            Triple(Screen.PrivateMessages, R.string.private_messages, "message"),
-            Triple(Screen.ListenTogether, R.string.listen_together, "person.2.wave.2"),
-            Triple(Screen.SongRecognition, R.string.song_recognition, "waveform.badge.magnifyingglass"),
-        ).filter { it.first.route in profile.featureRoutes }
-        item("extensions") {
-            SettingsGroup(stringResource(R.string.settings_extensions)) {
-                extensionScreens.forEach { (screen, title, icon) ->
-                    SettingsEntry(stringResource(title), icon, true) {
-                        screen.navigate(navController) { addQuery("providerId", Uri.encode(profile.providerId)) }
+        if (extensionScreens.isNotEmpty()) {
+            item("extensions") {
+                SettingsGroup(stringResource(R.string.settings_extensions)) {
+                    extensionScreens.forEachIndexed { index, (screen, title, icon) ->
+                        SettingsEntry(stringResource(title), icon, index > 0) {
+                            screen.navigate(navController) { addQuery("providerId", Uri.encode(profile.providerId)) }
+                        }
                     }
                 }
             }

@@ -4,17 +4,20 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
-import android.content.res.Configuration
 import android.view.TextureView
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,8 +42,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -50,22 +51,29 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -112,8 +120,6 @@ fun MvPlayerOverlay(
     val activity = remember(context) { context.findActivity() }
     val view = LocalView.current
     val density = LocalDensity.current
-    val configuration = LocalConfiguration.current
-    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     // Default inline rectangular portrait mode; toggle switches to landscape fullscreen and back.
     var isFullscreen by remember { mutableStateOf(false) }
@@ -135,7 +141,7 @@ fun MvPlayerOverlay(
     }
 
     // Hide system bars only in fullscreen mode.
-    DisposableEffect(activity, view, isFullscreen, isLandscape) {
+    DisposableEffect(activity, view, isFullscreen) {
         val window = activity?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
         controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -149,19 +155,9 @@ fun MvPlayerOverlay(
         }
     }
 
-    val exitToPortrait = {
-        isFullscreen = false
-        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-    }
-    val enterFullscreen = {
-        isFullscreen = true
-        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-    }
-    val dismissMv = {
-        isFullscreen = false
-        activity?.requestedOrientation = previousOrientation
-        onDismiss()
-    }
+    val exitToPortrait = { isFullscreen = false }
+    val enterFullscreen = { isFullscreen = true }
+    val dismissMv = onDismiss
 
     BackHandler {
         if (isFullscreen) {
@@ -642,9 +638,9 @@ private fun MvOverlayProgressBar(
     val maxDuration = totalDurationMs.coerceAtLeast(1L)
 
     Column(modifier = modifier) {
-        @Suppress("DEPRECATION")
-        Slider(
+        MvMiniScrubber(
             value = shownPosition.coerceIn(0L, maxDuration).toFloat(),
+            valueRange = 0f..maxDuration.toFloat(),
             onValueChange = {
                 isScrubbing = true
                 scrubPositionMs = it.toLong()
@@ -654,15 +650,10 @@ private fun MvOverlayProgressBar(
                 currentPositionMs = scrubPositionMs
                 isScrubbing = false
             },
-            valueRange = 0f..maxDuration.toFloat(),
-            colors = SliderDefaults.colors(
-                thumbColor = Color.White,
-                activeTrackColor = Color.White,
-                inactiveTrackColor = Color.White.copy(alpha = 0.28f),
-            ),
-            modifier = Modifier.fillMaxWidth().height(if (isFullscreen) 26.dp else 22.dp),
+            touchHeight = if (isFullscreen) 26.dp else 22.dp,
+            modifier = Modifier.fillMaxWidth(),
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -680,6 +671,117 @@ private fun MvOverlayProgressBar(
                     onClick = onEnterFullscreen,
                 )
             }
+        }
+    }
+}
+
+@Composable
+internal fun MvMiniScrubber(
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    modifier: Modifier = Modifier,
+    activeColor: Color = Color.White,
+    inactiveColor: Color = Color.White.copy(alpha = 0.28f),
+    thumbColor: Color = Color.White,
+    touchHeight: Dp = 24.dp,
+) {
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val latestRange by rememberUpdatedState(valueRange)
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
+    val latestOnValueChangeFinished by rememberUpdatedState(onValueChangeFinished)
+    val latestIsRtl by rememberUpdatedState(isRtl)
+
+    var isDragging by remember { mutableStateOf(false) }
+
+    val trackHeight by animateDpAsState(
+        targetValue = if (isDragging) 4.5.dp else 2.5.dp,
+        label = "MvMiniScrubberTrackHeight",
+    )
+    val thumbDiameter by animateDpAsState(
+        targetValue = if (isDragging) 9.dp else 5.dp,
+        label = "MvMiniScrubberThumbDiameter",
+    )
+
+    val rangeSpan = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-6f)
+    val fraction = ((value - valueRange.start) / rangeSpan).coerceIn(0f, 1f)
+
+    fun mapXToValue(x: Float, widthPx: Int): Float {
+        val raw = if (widthPx > 0) (x / widthPx.toFloat()).coerceIn(0f, 1f) else 0f
+        val normalized = if (latestIsRtl) 1f - raw else raw
+        val range = latestRange
+        return range.start + normalized * (range.endInclusive - range.start)
+    }
+
+    Box(
+        modifier = modifier
+            .height(touchHeight)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { offset ->
+                        latestOnValueChange(mapXToValue(offset.x, size.width))
+                        latestOnValueChangeFinished()
+                    },
+                )
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { startOffset ->
+                        isDragging = true
+                        latestOnValueChange(mapXToValue(startOffset.x, size.width))
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        latestOnValueChange(mapXToValue(change.position.x, size.width))
+                    },
+                    onDragEnd = {
+                        isDragging = false
+                        latestOnValueChangeFinished()
+                    },
+                    onDragCancel = {
+                        isDragging = false
+                        latestOnValueChangeFinished()
+                    },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val trackHeightPx = trackHeight.toPx()
+            val centerY = size.height / 2f
+            val trackTop = centerY - trackHeightPx / 2f
+            val corner = CornerRadius(trackHeightPx / 2f, trackHeightPx / 2f)
+
+            drawRoundRect(
+                color = inactiveColor,
+                topLeft = Offset(0f, trackTop),
+                size = Size(size.width, trackHeightPx),
+                cornerRadius = corner,
+            )
+
+            val activeWidth = (size.width * fraction).coerceIn(0f, size.width)
+            if (activeWidth > 0f) {
+                val activeLeft = if (isRtl) size.width - activeWidth else 0f
+                drawRoundRect(
+                    color = activeColor,
+                    topLeft = Offset(activeLeft, trackTop),
+                    size = Size(activeWidth, trackHeightPx),
+                    cornerRadius = corner,
+                )
+            }
+
+            val thumbRadius = thumbDiameter.toPx() / 2f
+            val rawThumbX = if (isRtl) size.width - activeWidth else activeWidth
+            val thumbX = rawThumbX.coerceIn(
+                thumbRadius,
+                (size.width - thumbRadius).coerceAtLeast(thumbRadius),
+            )
+            drawCircle(
+                color = thumbColor,
+                radius = thumbRadius,
+                center = Offset(thumbX, centerY),
+            )
         }
     }
 }

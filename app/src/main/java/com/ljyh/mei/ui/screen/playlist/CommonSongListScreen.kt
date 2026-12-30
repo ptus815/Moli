@@ -83,6 +83,8 @@ import io.github.neoruaa.glasmio.scaffold.rememberGlasmioHeaderSearch
 import io.github.neoruaa.glasmio.ui.GlasmioButton
 import io.github.neoruaa.glasmio.ui.GlasmioCascadingMenu
 import io.github.neoruaa.glasmio.ui.GlasmioCascadingMenuItem
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 enum class SongListLandscapeLayout {
     Stacked,
@@ -163,8 +165,14 @@ fun SongListDetailScreen(
     trackMenuAnchorState: TrackMenuAnchorState? = null,
 ) {
     val playerConnection = LocalPlayerConnection.current
-    val currentTrackId = playerConnection?.mediaMetadata?.collectAsState()?.value?.mediaId
-    val isPlaying = playerConnection?.isPlaying?.collectAsState()?.value == true
+    val currentTrackIdState = if (usePlaylistTrackStyle && playerConnection != null) {
+        remember(playerConnection) {
+            playerConnection.mediaMetadata.map { it?.mediaId }.distinctUntilChanged()
+        }.collectAsState(initial = playerConnection.mediaMetadata.value?.mediaId)
+    } else null
+    val isPlayingState = if (usePlaylistTrackStyle && playerConnection != null) {
+        playerConnection.isPlaying.collectAsState()
+    } else null
     var detailMenuOpen by remember { mutableStateOf(false) }
     val detailMenuAnchor = rememberGlasmioMenuAnchorState()
     val device = rememberDeviceInfo()
@@ -173,10 +181,11 @@ fun SongListDetailScreen(
     val bottomPadding =
         LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding()
     val playlistTrackTableHeader by rememberPreference(PlaylistTrackTableHeaderKey, false)
+    val initialSearchQuery = remember(playlistSearchQuery) { TextFieldValue(playlistSearchQuery) }
     val actionSearch = onPlaylistSearchQueryChange?.let { onQueryChange ->
         rememberGlasmioHeaderSearch(
             active = isPlaylistSearchActive,
-            initialQuery = TextFieldValue(playlistSearchQuery),
+            initialQuery = initialSearchQuery,
             onQueryChange = { onQueryChange(it.text) },
             onSearch = {},
             onDismiss = { onPlaylistSearchActiveChange(false) },
@@ -335,8 +344,8 @@ fun SongListDetailScreen(
                         showArtwork = showTrackArtwork,
                         showDuration = adaptiveLandscape &&
                             landscapeLayout == SongListLandscapeLayout.AlbumHeader,
-                        currentTrackId = currentTrackId,
-                        isPlaying = isPlaying,
+                        currentTrackId = currentTrackIdState?.value,
+                        isPlaying = isPlayingState?.value == true,
                         favoriteTrackIds = favoriteTrackIds,
                         showLeadingDivider = useCoverBackground,
                         trackNumber = trackNumber,
@@ -443,7 +452,9 @@ internal fun SongListDetailPage(
     val titleProgress = titlePosition?.let {
         rememberMeiloXDetailTitleProgress(it) { !splitHeader && listState.firstVisibleItemIndex > 0 }
     }
-    val titleProgressProvider = titleProgress?.let { progress -> { progress.value } }
+    val titleProgressProvider = remember(titleProgress) {
+        titleProgress?.let { progress -> { progress.value } }
+    }
     val pageModifier = titlePosition?.pageModifier ?: Modifier
     val titleModifier = titlePosition?.titleModifier ?: Modifier
     if (!splitHeader) {
@@ -470,8 +481,11 @@ internal fun SongListDetailPage(
         return
     }
     val heroScrollState = rememberScrollState()
-    val blurDistancePx = with(LocalDensity.current) {
-        GlasmioHeaderCollapseDefaults.EnterBreakpoint.toPx().coerceAtLeast(1f)
+    val density = LocalDensity.current
+    val blurDistancePx = remember(density) {
+        with(density) {
+            GlasmioHeaderCollapseDefaults.EnterBreakpoint.toPx().coerceAtLeast(1f)
+        }
     }
     val topBarBlurProgress by remember(heroScrollState, listState, blurDistancePx) {
         derivedStateOf {
@@ -500,6 +514,9 @@ internal fun SongListDetailPage(
                 override fun calculateRightPadding(layoutDirection: LayoutDirection) = horizontalContentPadding
             }
         }
+        val scrollBarTrackPadding = remember(padding) {
+            PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding())
+        }
         // Keep the opaque cover gradient available to button blending inside the scroll-edge fade layer.
         val blendBackground = backgroundBrush?.takeIf { topBarBlurProgress > 0f }
         Row(Modifier.fillMaxSize().then(blendBackground?.let { Modifier.background(it) } ?: Modifier)) {
@@ -516,7 +533,7 @@ internal fun SongListDetailPage(
                 MeiloXVerticalScrollBar(
                     heroScrollState,
                     Modifier.align(Alignment.CenterEnd),
-                    trackPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding()),
+                    trackPadding = scrollBarTrackPadding,
                 )
             }
             LazyColumn(

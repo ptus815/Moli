@@ -136,6 +136,16 @@ private val ArtistCardStrokeWidth = 0.5.dp
 private val ArtistCardStrokeColor = Color.White.copy(alpha = 0.15f)
 private val ArtistLogoMaxWidth = 288.dp
 private val ArtistLogoMaxHeight = 96.dp
+private val ArtistCapsuleShape = Capsule()
+private val ArtistAlbumCoverShape = ContinuousRoundedRectangle(8.dp)
+private val ArtistFeaturedCardShape = ContinuousRoundedRectangle(24.dp)
+private val ArtistFeaturedCoverPortraitShape = ContinuousRoundedRectangle(10.dp)
+private val ArtistPortraitCoverFadeBrush = Brush.verticalGradient(
+    0f to Color.Black,
+    0.45f to Color.Black,
+    0.70f to Color.Black.copy(alpha = 0.45f),
+    1f to Color.Transparent,
+)
 
 /** The original artist detail layout, shared by every source. */
 @Composable
@@ -161,14 +171,16 @@ internal fun ArtistDetailPageLayout(
         val titleProgress = rememberMeiloXDetailTitleProgress(titlePosition) {
             scrollState.firstVisibleItemIndex > 0
         }
-        val blurDistancePx = with(LocalDensity.current) { 56.dp.toPx() }
+        val collapseProgressProvider = remember(titleProgress) { { titleProgress.value } }
+        val density = LocalDensity.current
+        val blurDistancePx = remember(density) { with(density) { 56.dp.toPx() } }
         val topBarBlurProgress by remember(scrollState, blurDistancePx) { derivedStateOf {
             if (scrollState.firstVisibleItemIndex > 0) 1f else
                 (scrollState.firstVisibleItemScrollOffset / blurDistancePx).coerceIn(0f, 1f)
         } }
-        val latestArtworkHeight = with(LocalDensity.current) { popularSongsHeightPx.toDp() }.takeIf { it > 0.dp }
+        val latestArtworkHeight = with(density) { popularSongsHeightPx.toDp() }.takeIf { it > 0.dp }
             ?: ArtistPopularSongsHeight
-        val latestTextWidth = with(LocalDensity.current) { 120.sp.toDp() }
+        val latestTextWidth = with(density) { 120.sp.toDp() }
         val latestMinimumWidth = latestArtworkHeight + DetailPageHorizontalPadding * 2 + 16.dp + latestTextWidth
         val latestPaneWidth = maxOf(maxWidth * 0.31f, latestMinimumWidth.coerceAtMost(maxWidth * 0.55f))
         val popularViewportWidth = if (latestRelease != null) maxWidth - latestPaneWidth else maxWidth
@@ -181,7 +193,7 @@ internal fun ArtistDetailPageLayout(
                 modifier = titlePosition.pageModifier,
                 bottomPadding =
                     LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding(),
-                collapseProgressProvider = { titleProgress.value },
+                collapseProgressProvider = collapseProgressProvider,
                 topBarBlurProgress = topBarBlurProgress,
                 onNavigateBack = onBack,
                 backgroundColor = background.color,
@@ -204,10 +216,12 @@ internal fun ArtistDetailPageLayout(
                         Box(Modifier.matchParentSize().background(background.brush))
                     }
                     // Keep the portrait artwork full bleed, including behind the window caption.
-                    val listPadding = PaddingValues(
-                        top = if (landscape) contentPadding.calculateTopPadding() else 0.dp,
-                        bottom = contentPadding.calculateBottomPadding(),
-                    )
+                    val listPadding = remember(landscape, contentPadding) {
+                        PaddingValues(
+                            top = if (landscape) contentPadding.calculateTopPadding() else 0.dp,
+                            bottom = contentPadding.calculateBottomPadding(),
+                        )
+                    }
                     if (showPortraitCover) {
                         // The list's overscroll layer clips at its translated edges.
                         Box(
@@ -293,7 +307,7 @@ internal fun ArtistDetailTheme(
         mutableStateOf(artwork.getCachedCoverIsDark(coverUrl))
     }
     LaunchedEffect(artwork, coverUrl, colorfulBackgrounds) {
-        if (!colorfulBackgrounds || coverUrl.isBlank()) return@LaunchedEffect
+        if (!colorfulBackgrounds || coverUrl.isBlank() || coverIsDark != null) return@LaunchedEffect
         try {
             artwork.getCoverIsDarkOrExtract(coverUrl)?.let { coverIsDark = it }
         } catch (error: CancellationException) {
@@ -313,7 +327,8 @@ internal fun ArtistDetailTheme(
 
     val accentSeed = LocalAccentSeedColor.current ?: defaultGlassColors(isDark).accent
     MusicTheme(seedColor = accentSeed, isDark = isDark) {
-        val colors = defaultGlassColors(isDark, MaterialTheme.colorScheme.primary)
+        val primary = MaterialTheme.colorScheme.primary
+        val colors = remember(isDark, primary) { defaultGlassColors(isDark, primary) }
         CompositionLocalProvider(LocalGlassColors provides colors) {
             val background = rememberCoverBackground(
                 coverUrl = coverUrl,
@@ -391,12 +406,7 @@ private fun ArtistPortraitCover(cover: String, modifier: Modifier) {
                 drawContent()
                 // Fade into the same artwork-derived gradient as the rest of the page.
                 drawRect(
-                    brush = Brush.verticalGradient(
-                        0f to Color.Black,
-                        0.45f to Color.Black,
-                        0.70f to Color.Black.copy(alpha = 0.45f),
-                        1f to Color.Transparent,
-                    ),
+                    brush = ArtistPortraitCoverFadeBrush,
                     blendMode = BlendMode.DstIn,
                 )
             },
@@ -640,8 +650,8 @@ private fun ArtistActionButton(
                 }
                 alpha = if (enabled) 1f else 0.4f
             }
-            .clip(Capsule())
-            .then(if (prominent) Modifier else Modifier.border(ArtistCardStrokeWidth, ArtistCardStrokeColor, Capsule()))
+            .clip(ArtistCapsuleShape)
+            .then(if (prominent) Modifier else Modifier.border(ArtistCardStrokeWidth, ArtistCardStrokeColor, ArtistCapsuleShape))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -658,15 +668,14 @@ private fun ArtistActionButton(
 
 @Composable
 internal fun ArtistAlbumCard(title: String, cover: String, trackCount: Int, artworkSize: Dp = 116.dp, onClick: () -> Unit) {
-    val coverShape = ContinuousRoundedRectangle(8.dp)
     Column(modifier = Modifier.width(artworkSize).clickable(interactionSource = null, indication = null, onClick = onClick)) {
         AsyncImage(
             model = cover,
             contentDescription = title,
             modifier =
                 Modifier.size(artworkSize)
-                    .clip(coverShape)
-                    .homeArtworkBorder(coverShape)
+                    .clip(ArtistAlbumCoverShape)
+                    .homeArtworkBorder(ArtistAlbumCoverShape)
                     .background(MaterialTheme.colorScheme.surfaceVariant),
             contentScale = ContentScale.Crop,
         )
@@ -684,7 +693,7 @@ fun AlbumCardShimmer(artworkSize: Dp = 116.dp) {
         Spacer(
             modifier =
                 Modifier.size(artworkSize)
-                    .clip(ContinuousRoundedRectangle(8.dp))
+                    .clip(ArtistAlbumCoverShape)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
         )
         Spacer(modifier = Modifier.height(6.dp))
@@ -820,20 +829,19 @@ internal fun ArtistFeaturedAlbumLayout(
     onClick: (() -> Unit)? = null,
 ) {
     val colors = LocalGlassColors.current
-    val shape = ContinuousRoundedRectangle(24.dp)
     val coverSize = if (landscape) artworkHeight else 88.dp
     Row(
         Modifier.fillMaxWidth().padding(horizontal = if (landscape) DetailPageHorizontalPadding else 20.dp)
             .padding(top = if (landscape) 0.dp else 8.dp, bottom = if (landscape) 0.dp else 8.dp)
-            .then(if (landscape) Modifier else Modifier.clip(shape)
+            .then(if (landscape) Modifier else Modifier.clip(ArtistFeaturedCardShape)
                 .background(colors.content.copy(alpha = 0.10f))
-                .border(ArtistCardStrokeWidth, ArtistCardStrokeColor, shape))
+                .border(ArtistCardStrokeWidth, ArtistCardStrokeColor, ArtistFeaturedCardShape))
             .then(if (onClick != null) Modifier.clickable(interactionSource = null, indication = null, onClick = onClick) else Modifier)
             .then(if (landscape) Modifier else Modifier.padding(12.dp)),
         horizontalArrangement = Arrangement.spacedBy(if (landscape) 16.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val coverShape = ContinuousRoundedRectangle(if (landscape) 8.dp else 10.dp)
+        val coverShape = if (landscape) ArtistAlbumCoverShape else ArtistFeaturedCoverPortraitShape
         artwork(Modifier.size(coverSize).clip(coverShape).homeArtworkBorder(coverShape))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (landscape) 4.dp else 0.dp)) {
             information()

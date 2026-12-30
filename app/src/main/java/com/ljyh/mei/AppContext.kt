@@ -118,9 +118,9 @@ class AppContext : Application(), SingletonImageLoader.Factory {
         }
     }
 
-    internal suspend fun clearImageCache() {
+    internal suspend fun clearImageCache() = withContext(Dispatchers.IO) {
         imageCacheSettings.await()
-        SingletonImageLoader.get(this).let { loader ->
+        SingletonImageLoader.get(this@AppContext).let { loader ->
             loader.memoryCache?.clear()
             loader.diskCache?.clear()
         }

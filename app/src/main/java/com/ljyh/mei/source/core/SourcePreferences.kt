@@ -10,6 +10,7 @@ import com.ljyh.mei.source.api.*
 import com.ljyh.mei.utils.dataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
@@ -78,23 +79,37 @@ class SourcePreferences internal constructor(private val store: DataStore<Prefer
     @Inject constructor(@ApplicationContext context: Context) : this(context.dataStore)
     private val gson = Gson()
     private val key = stringPreferencesKey("source_settings_v1")
+    private class DecodedCache(val raw: String?, val value: SourceSettings)
     @Volatile
-    var latest: SourceSettings? = null
-        private set
+    private var cache: DecodedCache? = null
 
-    fun seed(prefs: Preferences): SourceSettings = decode(prefs).also { latest = it }
+    val latest: SourceSettings?
+        get() = cache?.value
 
-    private fun decode(prefs: Preferences): SourceSettings =
-        prefs[key]?.let { runCatching { gson.fromJson(it, SourceSettings::class.java) }.getOrNull() } ?: SourceSettings()
+    fun seed(prefs: Preferences): SourceSettings = decodeRaw(prefs[key])
 
-    val settings: Flow<SourceSettings> = store.data.map { prefs ->
-        decode(prefs).also { latest = it }
+    private fun decodeRaw(raw: String?): SourceSettings {
+        cache?.takeIf { it.raw == raw }?.let { return it.value }
+        val decoded = raw?.let { runCatching { gson.fromJson(it, SourceSettings::class.java) }.getOrNull() } ?: SourceSettings()
+        cache = DecodedCache(raw, decoded)
+        return decoded
     }
+
+    val settings: Flow<SourceSettings> = store.data
+        .map { prefs -> prefs[key] }
+        .distinctUntilChanged()
+        .map(::decodeRaw)
+        .distinctUntilChanged()
     suspend fun snapshot(): SourceSettings = settings.first()
     suspend fun update(transform: (SourceSettings) -> SourceSettings) {
         store.edit { prefs ->
-            val old = prefs[key]?.let { runCatching { gson.fromJson(it, SourceSettings::class.java) }.getOrNull() } ?: SourceSettings()
-            prefs[key] = gson.toJson(transform(old))
+            val old = decodeRaw(prefs[key])
+            val next = transform(old)
+            if (next != old) {
+                val encoded = gson.toJson(next)
+                prefs[key] = encoded
+                cache = DecodedCache(encoded, next)
+            }
         }
     }
     suspend fun syncDefaultFallbackOrder(playableProviders: List<MusicProvider>) {

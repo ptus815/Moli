@@ -10,6 +10,7 @@ import java.util.Locale
 
 internal val SearchHistoryKey = stringPreferencesKey("search.history")
 private const val MAX_SEARCH_HISTORY = 20
+private val historyGson = Gson()
 
 internal fun decodeSearchHistory(value: String?): List<String> = runCatching {
     JsonParser.parseString(value.orEmpty()).asJsonArray.mapNotNull { item ->
@@ -28,7 +29,7 @@ internal fun updatedSearchHistory(history: List<String>, query: String): List<St
 internal suspend fun Context.recordSearchHistory(query: String) {
     if (query.isBlank()) return
     dataStore.edit { preferences ->
-        preferences[SearchHistoryKey] = Gson().toJson(
+        preferences[SearchHistoryKey] = historyGson.toJson(
             updatedSearchHistory(decodeSearchHistory(preferences[SearchHistoryKey]), query),
         )
     }
@@ -36,7 +37,7 @@ internal suspend fun Context.recordSearchHistory(query: String) {
 
 internal suspend fun Context.removeSearchHistory(query: String) {
     dataStore.edit { preferences ->
-        preferences[SearchHistoryKey] = Gson().toJson(
+        preferences[SearchHistoryKey] = historyGson.toJson(
             decodeSearchHistory(preferences[SearchHistoryKey]).filterNot { it.equals(query, ignoreCase = true) },
         )
     }

@@ -659,7 +659,7 @@ private fun Modifier.sheetGestures(
         val start = awaitVerticalTouchSlopOrCancellation(down.id) { change, overSlop ->
             // A horizontal child keeps events available to native glass feedback.
             // Claim vertical slop only while the sheet still owns this gesture.
-            if (!layers.metadataSwipeActive && !layers.isTransitioning) {
+            if (!layers.metadataSwipeActive && !layers.isTransitioning && !(state.isExpanded && overSlop < 0f)) {
                 firstDelta = overSlop
                 change.consume()
             }

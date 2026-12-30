@@ -84,7 +84,9 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -123,6 +125,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal enum class AppleMusicPlayerPage { Artwork, Lyrics, Queue }
+private enum class PlayerSwipeLock { NONE, UP, HORIZONTAL }
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -175,7 +178,6 @@ internal fun AppleMusicPlayer(
     val mediaMetadata by stateContainer.mediaMetadata
     val isPlaying by stateContainer.isPlaying
     val playbackState by stateContainer.playbackState
-    val isDragging by remember { derivedStateOf { stateContainer.isDragging } }
     val lyricLine by remember { derivedStateOf { stateContainer.lyricLine } }
     val isLiked by stateContainer.isLiked
     val canLike by stateContainer.canLike
@@ -443,8 +445,10 @@ internal fun AppleMusicPlayer(
                 miniPlayer(gestures, MiniPlayerActions(onClick = expandPlayer))
             }
         ) {
-            val swipeToLyricsThresholdPx = with(density) { 48.dp.toPx() }
+            val haptics = LocalHapticFeedback.current
             val latestPage by rememberUpdatedState(page)
+            val latestSheetLayers by rememberUpdatedState(sheetLayers)
+            val latestHaptics by rememberUpdatedState(haptics)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -452,49 +456,74 @@ internal fun AppleMusicPlayer(
                         if (sheetExpanded && !stateContainer.mvVisible && !showQueue) {
                             Modifier.pointerInput(Unit) {
                                 val touchSlop = viewConfiguration.touchSlop
+                                val swipeThresholdPx = 48.dp.toPx()
                                 awaitPointerEventScope {
                                     while (true) {
                                         val down = awaitFirstDown(requireUnconsumed = false)
                                         val startPage = latestPage
                                         var totalDx = 0f
                                         var totalDy = 0f
-                                        var lockedHorizontal = false
+                                        var lock = PlayerSwipeLock.NONE
+                                        var triggered = false
                                         while (true) {
                                             val event = awaitPointerEvent(PointerEventPass.Main)
                                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                            if (!change.pressed || change.isConsumed) break
+                                            if (triggered) {
+                                                change.consume()
+                                                if (!change.pressed) break
+                                                continue
+                                            }
+                                            if (!change.pressed) {
+                                                if (lock != PlayerSwipeLock.NONE) change.consume()
+                                                break
+                                            }
+                                            if (change.isConsumed || latestSheetLayers?.metadataSwipeActive == true) {
+                                                break
+                                            }
                                             val delta = change.position - change.previousPosition
                                             totalDx += delta.x
                                             totalDy += delta.y
-                                            if (!lockedHorizontal) {
-                                                if (kotlin.math.abs(totalDy) >= swipeToLyricsThresholdPx &&
-                                                    kotlin.math.abs(totalDy) >= kotlin.math.abs(totalDx)
-                                                ) {
-                                                    // Short-video style: swipe up for next
-                                                    // queue track, down for previous.
-                                                    if (startPage == AppleMusicPlayerPage.Artwork) {
-                                                        if (totalDy < 0) {
-                                                            stateContainer.playerConnection.seekToNext()
-                                                        } else {
-                                                            stateContainer.playerConnection.seekToPrevious()
-                                                        }
+                                            when (lock) {
+                                                PlayerSwipeLock.NONE -> {
+                                                    if (totalDy > touchSlop && totalDy >= kotlin.math.abs(totalDx)) {
+                                                        // Yield downward drag to BottomSheet.sheetGestures to collapse the sheet.
+                                                        break
                                                     }
-                                                    break
+                                                    if (startPage == AppleMusicPlayerPage.Artwork &&
+                                                        totalDy < -touchSlop &&
+                                                        kotlin.math.abs(totalDy) > kotlin.math.abs(totalDx) * 1.15f
+                                                    ) {
+                                                        lock = PlayerSwipeLock.UP
+                                                        change.consume()
+                                                    } else if (startPage != AppleMusicPlayerPage.Artwork &&
+                                                        kotlin.math.abs(totalDy) > touchSlop &&
+                                                        kotlin.math.abs(totalDy) >= kotlin.math.abs(totalDx)
+                                                    ) {
+                                                        // Yield vertical scroll on Lyrics page.
+                                                        break
+                                                    } else if (kotlin.math.abs(totalDx) > touchSlop &&
+                                                        kotlin.math.abs(totalDx) > kotlin.math.abs(totalDy) * 1.35f
+                                                    ) {
+                                                        lock = PlayerSwipeLock.HORIZONTAL
+                                                        change.consume()
+                                                    }
                                                 }
-                                                if (kotlin.math.abs(totalDx) > touchSlop &&
-                                                    kotlin.math.abs(totalDx) > kotlin.math.abs(totalDy) * 1.35f
-                                                ) {
-                                                    lockedHorizontal = true
-                                                }
+                                                PlayerSwipeLock.UP -> change.consume()
+                                                PlayerSwipeLock.HORIZONTAL -> change.consume()
                                             }
-                                            if (lockedHorizontal) {
-                                                change.consume()
-                                                if (startPage == AppleMusicPlayerPage.Artwork && totalDx <= -swipeToLyricsThresholdPx) {
+                                            if (lock == PlayerSwipeLock.UP && totalDy <= -swipeThresholdPx) {
+                                                if (stateContainer.playerConnection.player.hasNextMediaItem()) {
+                                                    latestHaptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
+                                                }
+                                                stateContainer.playerConnection.seekToNext()
+                                                triggered = true
+                                            } else if (lock == PlayerSwipeLock.HORIZONTAL) {
+                                                if (startPage == AppleMusicPlayerPage.Artwork && totalDx <= -swipeThresholdPx) {
                                                     page = AppleMusicPlayerPage.Lyrics
-                                                    break
-                                                } else if (startPage == AppleMusicPlayerPage.Lyrics && totalDx >= swipeToLyricsThresholdPx) {
+                                                    triggered = true
+                                                } else if (startPage == AppleMusicPlayerPage.Lyrics && totalDx >= swipeThresholdPx) {
                                                     page = AppleMusicPlayerPage.Artwork
-                                                    break
+                                                    triggered = true
                                                 }
                                             }
                                         }
@@ -502,7 +531,11 @@ internal fun AppleMusicPlayer(
                                 }
                             }
                         } else Modifier,
-                    )
+                    ),
+            ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
                     .graphicsLayer()
                     .layerBackdrop(playerContentBackdrop, reuseContent = true)
                     .trackBackdropPosition(playerContentBackdrop),
@@ -940,6 +973,7 @@ internal fun AppleMusicPlayer(
                         }
                     }
                 }
+            }
             }
         }
     }

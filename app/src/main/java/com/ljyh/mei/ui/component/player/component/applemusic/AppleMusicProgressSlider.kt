@@ -234,9 +234,6 @@ internal fun AppleMusicProgressSlider(
         return true
     }
     Column(modifier) {
-        androidx.compose.foundation.layout.BoxWithConstraints(
-            modifier = Modifier.fillMaxWidth().height(20.dp),
-        ) {
         Box(
             modifier = Modifier.fillMaxWidth().height(20.dp)
                 .semantics {
@@ -400,7 +397,6 @@ internal fun AppleMusicProgressSlider(
                     ProgressBarStyle.MINIMAL -> Unit
                 }
             }
-        }
         }
         val textStyle = MaterialTheme.typography.labelSmall.copy(
             fontSize = 12.sp,

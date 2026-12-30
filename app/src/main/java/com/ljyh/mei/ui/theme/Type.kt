@@ -16,6 +16,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import com.ljyh.mei.R
 
+import java.util.concurrent.ConcurrentHashMap
+
 private val sfProWeights = (100..900 step 100).map(::FontWeight)
 
 private class SfProFont(override val weight: FontWeight) : AndroidFont(
@@ -77,18 +79,38 @@ internal fun sfProSymbolTypeface(context: Context): Typeface =
 
 val AppFontFamily = FontFamily(sfProWeights.map(::SfProFont))
 
+private val customFontCache = ConcurrentHashMap<String, FontFamily>()
+
 /** User-imported font file; falls back to SF Pro when missing or unreadable. */
-fun customFontFamily(file: java.io.File?): FontFamily {
-    if (file == null || !file.isFile) return AppFontFamily
-    return runCatching {
-        FontFamily(sfProWeights.map { weight ->
-            androidx.compose.ui.text.font.Font(file, weight)
-        })
-    }.getOrDefault(AppFontFamily)
+fun customFontFamily(file: java.io.File?, cacheKey: String = ""): FontFamily {
+    if (file == null) return AppFontFamily
+    val key = "${file.absolutePath}:$cacheKey"
+    return customFontCache.computeIfAbsent(key) {
+        if (!file.isFile) {
+            AppFontFamily
+        } else {
+            runCatching {
+                FontFamily(sfProWeights.map { weight ->
+                    androidx.compose.ui.text.font.Font(file, weight)
+                })
+            }.getOrDefault(AppFontFamily)
+        }
+    }
 }
+
+private class CachedTypography(
+    val letterSpacing: TextUnit,
+    val fontFamily: FontFamily,
+    val typography: Typography,
+)
+
+@Volatile
+private var cachedTypography: CachedTypography? = null
 
 /** Shared typography for Material controls, iOS components, inputs, and lyrics. */
 fun appTypography(letterSpacing: TextUnit, fontFamily: FontFamily = AppFontFamily): Typography {
+    cachedTypography?.takeIf { it.letterSpacing == letterSpacing && it.fontFamily == fontFamily }
+        ?.let { return it.typography }
     val base = TextStyle(fontFamily = fontFamily, letterSpacing = letterSpacing)
     return Typography(
         displayLarge = base,
@@ -106,5 +128,5 @@ fun appTypography(letterSpacing: TextUnit, fontFamily: FontFamily = AppFontFamil
         labelLarge = base.copy(fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 22.sp),
         labelMedium = base.copy(fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp),
         labelSmall = base.copy(fontWeight = FontWeight.Medium, fontSize = 10.sp, lineHeight = 12.sp),
-    )
+    ).also { cachedTypography = CachedTypography(letterSpacing, fontFamily, it) }
 }

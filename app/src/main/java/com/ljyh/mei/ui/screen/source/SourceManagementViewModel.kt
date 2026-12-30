@@ -167,18 +167,6 @@ class SourceManagementViewModel @Inject constructor(
         onImported(result)
     }
 
-    fun inspect(uri: Uri, replacingId: String? = null) = action {
-        discardPending()
-        showPreparedImport(manager.inspectFile(uri, replacingId), replacingId)
-    }
-    fun inspectLink(url: String, replacingId: String? = null) {
-        if (linkInspection?.isActive == true) return
-        linkInspection = launchAction(onFailure = { linkImportFailed.value = true }) {
-            discardPending()
-            linkImportFailed.value = false
-            showPreparedImport(manager.inspectLink(url, replacingId = replacingId), replacingId)
-        }
-    }
     private suspend fun showPreparedImport(prepared: PreparedPlugin, replacingId: String?) {
         val previous = replacingId?.let { id -> plugins.value.find { it.manifest.id == id } }
         if (replacingId != null && (previous == null || prepared.manifest.id != replacingId ||

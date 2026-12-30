@@ -60,7 +60,7 @@ fun rememberCoverBackground(
         mutableStateOf(currentGetCachedColor(coverUrl)?.takeUnless { it == Color.Black })
     }
     LaunchedEffect(ownerKey, coverUrl) {
-        if (coverUrl.isBlank()) return@LaunchedEffect
+        if (coverUrl.isBlank() || coverColor != null) return@LaunchedEffect
         try {
             coverColor = currentGetOrExtractColor(coverUrl).takeUnless { it == Color.Black }
         } catch (cause: CancellationException) {
@@ -78,17 +78,29 @@ fun rememberCoverBackground(
         if (coverColor == null) targetBackground
         else ColorExtractionUtils.detailBackgroundEndColor(targetBackground)
     }
-    // Animate cached seeds from the neutral surface too; reset on theme changes.
+    // Start directly at the resolved cover background when already cached in memory so
+    // entering a detail screen does not animate/recompose across the push transition.
     val backgroundAnimation = remember(ownerKey, coverUrl, colors.isDark) {
-        Animatable(colors.groupedBackground)
+        Animatable(targetBackground)
     }
     val backgroundEndAnimation = remember(ownerKey, coverUrl, colors.isDark) {
-        Animatable(colors.groupedBackground)
+        Animatable(targetBackgroundEnd)
     }
     LaunchedEffect(backgroundAnimation, backgroundEndAnimation, targetBackground, targetBackgroundEnd) {
+        if (backgroundAnimation.value == targetBackground &&
+            backgroundEndAnimation.value == targetBackgroundEnd
+        ) return@LaunchedEffect
         coroutineScope {
-            launch { backgroundAnimation.animateTo(targetBackground, tween(600)) }
-            launch { backgroundEndAnimation.animateTo(targetBackgroundEnd, tween(600)) }
+            launch {
+                if (backgroundAnimation.value != targetBackground) {
+                    backgroundAnimation.animateTo(targetBackground, tween(600))
+                }
+            }
+            launch {
+                if (backgroundEndAnimation.value != targetBackgroundEnd) {
+                    backgroundEndAnimation.animateTo(targetBackgroundEnd, tween(600))
+                }
+            }
         }
     }
     val pageBackground = backgroundAnimation.value
@@ -101,7 +113,9 @@ fun rememberCoverBackground(
     val brush = remember(pageBackground, pageBackgroundEnd) {
         Brush.verticalGradient(listOf(pageBackground, pageBackgroundEnd))
     }
-    return CoverBackground(pageBackground, pageBackgroundEnd, brush, coverColor)
+    return remember(pageBackground, pageBackgroundEnd, brush, coverColor) {
+        CoverBackground(pageBackground, pageBackgroundEnd, brush, coverColor)
+    }
 }
 
 @Composable

@@ -36,6 +36,8 @@ import android.net.Uri
 import android.provider.MediaStore
 import android.text.format.Formatter
 import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -143,7 +145,8 @@ internal fun LibraryDownloadsPage(
     var playlistTrack by remember { mutableStateOf<TrackRef?>(null) }
     var localPlaylistSong by remember(providerId) { mutableStateOf<Song?>(null) }
     var pendingSystemDelete by remember { mutableStateOf<Song?>(null) }
-    val playerViewModel: PlayerViewModel = hiltViewModel()
+    val activity = LocalActivity.current as? ComponentActivity
+    val playerViewModel: PlayerViewModel = if (activity != null) hiltViewModel(activity) else hiltViewModel()
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         permissionDenied = !granted
         if (granted) viewModel.scan()

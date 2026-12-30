@@ -16,6 +16,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -34,6 +35,9 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
+
+private const val MARKET_AUTO_INSTALL_DONE_KEY = "marketAutoInstallCompleted"
 
 class PreparedSourceUpdate internal constructor(
     val plugin: PreparedPlugin,
@@ -60,22 +64,34 @@ class SourceUpdateManager internal constructor(
         compatibilityMarket: CompatibilityMarket,
     ) : this(context, plugins, registry, transport, compatibilityMarket = compatibilityMarket, backgroundScope = null)
 
+    private class IndexFetchResult(
+        val entries: List<SourceMarketEntry>,
+        val unresolved: Set<String>,
+        val cachedJson: String,
+        val etag: String?,
+    )
+
     private val scope = backgroundScope ?: CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
+    private val fetchLock = Any()
+    private var inFlightFetch: Deferred<Result<IndexFetchResult>>? = null
+    private val activeChecks = AtomicInteger(0)
     private val mutableState = MutableStateFlow(SourceUpdateState())
     val state: StateFlow<SourceUpdateState> = mutableState.asStateFlow()
     private val settings by lazy { context.getSharedPreferences("source-update-settings", Context.MODE_PRIVATE) }
     private var settingsLoaded = false
     private val requestedAutoUpdates = java.util.concurrent.atomic.AtomicReference<Boolean?>(null)
-    private var entries = emptyList<SourceMarketEntry>()
-    private var cachedJson: String? = null
-    private var etag: String? = null
+    @Volatile private var entries = emptyList<SourceMarketEntry>()
+    @Volatile private var cachedJson: String? = null
+    @Volatile private var etag: String? = null
     private val reviewNeeded = mutableSetOf<String>()
 
     init {
         scope.launch {
             registry.awaitInitialized()
-            ensureMarketPluginsInstalled()
+            if (!settings.getBoolean(MARKET_AUTO_INSTALL_DONE_KEY, false)) {
+                ensureMarketPluginsInstalled()
+            }
         }
         scope.launch {
             plugins.installed.collect {
@@ -117,15 +133,25 @@ class SourceUpdateManager internal constructor(
         try {
             // A partially resolved market still installs what it resolved;
             // refreshMarket() returning false must not abort the rest.
-            refreshMarket()
-            for (item in state.value.items) {
+            val allResolved = refreshMarket()
+            var allInstalled = true
+            val items = state.value.items
+            for (item in items) {
                 if (item.installedVersion != null) continue
                 try {
                     installReviewed(prepareMarketInstall(item.entry.packageId))
                     timber.log.Timber.i("Auto-installed market plugin %s", item.entry.packageId)
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (error: Exception) {
+                    allInstalled = false
                     timber.log.Timber.w(error, "Auto-install failed for %s", item.entry.packageId)
+                }
+            }
+            if (allResolved && allInstalled && items.isNotEmpty()) {
+                withContext(Dispatchers.IO) {
+                    mutex.withLock {
+                        settings.edit().putBoolean(MARKET_AUTO_INSTALL_DONE_KEY, true).apply()
+                    }
                 }
             }
         } catch (cancelled: CancellationException) { throw cancelled }
@@ -151,33 +177,42 @@ class SourceUpdateManager internal constructor(
         registry.awaitInitialized()
         mutex.withLock {
             loadSettings()
-            mutableState.update { it.copy(checking = true, message = null) }
-            try {
-                val unresolved = fetchIndex()
-                publishItems()
-                if (unresolved.isNotEmpty()) mutableState.update { it.copy(message = context.getString(R.string.source_market_partial)) }
-                unresolved.isEmpty()
-            }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) {
-                mutableState.update { it.copy(message = context.getString(R.string.source_notice_market_unreachable)) }
-                false
-            }
-            finally { mutableState.update { it.copy(checking = false, busyPackageId = null) } }
+            beginCheck()
         }
+        try {
+            val fetched = fetchIndexCoalesced()
+            mutex.withLock {
+                applyFetchedIndex(fetched)
+                publishItems()
+                if (fetched.unresolved.isNotEmpty()) {
+                    mutableState.update { it.copy(message = context.getString(R.string.source_market_partial)) }
+                }
+                fetched.unresolved.isEmpty()
+            }
+        }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            mutableState.update { it.copy(message = context.getString(R.string.source_notice_market_unreachable)) }
+            false
+        }
+        finally { endCheck() }
     }
 
     suspend fun checkNow(): List<SourcePluginUpdate> = withContext(Dispatchers.IO) {
         registry.awaitInitialized()
         mutex.withLock {
             loadSettings()
-            mutableState.update { it.copy(checking = true, message = null) }
-            val updated = mutableMapOf<String, SourcePluginUpdate>()
-            var failures = 0
-            var deferred = 0
-            reviewNeeded.clear()
-            try {
-                val unresolved = fetchIndex().toMutableSet()
+            beginCheck()
+        }
+        val updated = mutableMapOf<String, SourcePluginUpdate>()
+        var failures = 0
+        var deferred = 0
+        try {
+            val fetched = fetchIndexCoalesced()
+            mutex.withLock {
+                reviewNeeded.clear()
+                applyFetchedIndex(fetched)
+                val unresolved = fetched.unresolved.toMutableSet()
                 failures += unresolved.size
                 // Iterate only the installed snapshot. A removed source is never reinstalled by a check.
                 val installedIds = plugins.installed.value.map { it.manifest.id }.toSet()
@@ -238,13 +273,13 @@ class SourceUpdateManager internal constructor(
                         if (item.updateAvailable) SourcePluginUpdate(item.entry.name, previous, item.entry.version, automaticallyUpdated = false)
                         else null
                 }
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) {
-                mutableState.update { it.copy(message = context.getString(R.string.source_notice_market_unreachable)) }
-                updated.values.toList()
             }
-            finally { mutableState.update { it.copy(checking = false, busyPackageId = null) } }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            mutableState.update { it.copy(message = context.getString(R.string.source_notice_market_unreachable)) }
+            updated.values.toList()
         }
+        finally { endCheck() }
     }
 
     suspend fun prepareMarketInstall(packageId: String): PreparedSourceUpdate = prepareForReview(packageId, update = false)
@@ -314,14 +349,55 @@ class SourceUpdateManager internal constructor(
         } finally { archive.delete() }
     }
 
-    private suspend fun fetchIndex(): Set<String> {
-        val response = transport.index(etag)
-        val json = response.json ?: cachedJson ?: invalid("音源市场缓存已失效")
-        val refreshed = resolveMarketListings(SourceMarketIndex.parse(json), entries, transport::resolve)
-        entries = refreshed.entries
-        cachedJson = json
-        etag = response.etag
-        return refreshed.unresolved
+    private suspend fun fetchIndexCoalesced(): IndexFetchResult {
+        val deferred = synchronized(fetchLock) {
+            inFlightFetch?.takeIf { it.isActive } ?: run {
+                val requestEtag = etag
+                val requestCachedJson = cachedJson
+                val requestEntries = entries
+                scope.async {
+                    try {
+                        val response = transport.index(requestEtag)
+                        val json = response.json ?: requestCachedJson ?: invalid("音源市场缓存已失效")
+                        val refreshed = resolveMarketListings(SourceMarketIndex.parse(json), requestEntries, transport::resolve)
+                        Result.success(IndexFetchResult(refreshed.entries, refreshed.unresolved, json, response.etag))
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        Result.failure(error)
+                    }
+                }.also { created ->
+                    inFlightFetch = created
+                    created.invokeOnCompletion {
+                        synchronized(fetchLock) {
+                            if (inFlightFetch === created) inFlightFetch = null
+                        }
+                    }
+                }
+            }
+        }
+        return deferred.await().getOrThrow()
+    }
+
+    private fun applyFetchedIndex(fetched: IndexFetchResult) {
+        entries = fetched.entries
+        cachedJson = fetched.cachedJson
+        etag = fetched.etag
+    }
+
+    private fun beginCheck() {
+        activeChecks.incrementAndGet()
+        mutableState.update { it.copy(checking = true, message = null) }
+    }
+
+    private fun endCheck() {
+        val remaining = activeChecks.decrementAndGet().coerceAtLeast(0)
+        mutableState.update {
+            it.copy(
+                checking = remaining > 0,
+                busyPackageId = if (remaining > 0) it.busyPackageId else null,
+            )
+        }
     }
 
     private suspend fun publishItems() {
