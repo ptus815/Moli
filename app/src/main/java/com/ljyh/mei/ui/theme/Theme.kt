@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.ljyh.mei.constants.DefaultInterfaceLetterSpacing
+import com.ljyh.mei.constants.CustomFontKey
 import com.ljyh.mei.constants.InterfaceLetterSpacingKey
 import com.ljyh.mei.constants.MaxInterfaceLetterSpacing
 import com.ljyh.mei.utils.color.ColorExtractionUtils
@@ -69,7 +70,15 @@ fun MusicTheme(
     val savedLetterSpacing by rememberPreference(InterfaceLetterSpacingKey, LocalInterfaceLetterSpacing.current.value)
     val letterSpacing = (savedLetterSpacing.takeIf { it.isFinite() }
         ?: DefaultInterfaceLetterSpacing).coerceIn(0f, MaxInterfaceLetterSpacing).sp
-    val typography = remember(letterSpacing) { appTypography(letterSpacing) }
+    val customFontName by rememberPreference(CustomFontKey, "")
+    val themeContext = LocalContext.current
+    val fontFamily = remember(customFontName, themeContext) {
+        customFontFamily(
+            customFontName.takeIf { it.isNotBlank() }
+                ?.let { java.io.File(themeContext.filesDir, "fonts/${it.substringBefore('?')}") },
+        )
+    }
+    val typography = remember(letterSpacing, fontFamily) { appTypography(letterSpacing, fontFamily) }
     // A source change must not expose an uncorrected frame of the previous cover color.
     val animatedSeed by key(dynamicAccent) {
         animateColorAsState(seedColor, tween(600), label = "iOS accent")

@@ -77,9 +77,19 @@ internal fun sfProSymbolTypeface(context: Context): Typeface =
 
 val AppFontFamily = FontFamily(sfProWeights.map(::SfProFont))
 
+/** User-imported font file; falls back to SF Pro when missing or unreadable. */
+fun customFontFamily(file: java.io.File?): FontFamily {
+    if (file == null || !file.isFile) return AppFontFamily
+    return runCatching {
+        FontFamily(sfProWeights.map { weight ->
+            androidx.compose.ui.text.font.Font(file, weight)
+        })
+    }.getOrDefault(AppFontFamily)
+}
+
 /** Shared typography for Material controls, iOS components, inputs, and lyrics. */
-fun appTypography(letterSpacing: TextUnit): Typography {
-    val base = TextStyle(fontFamily = AppFontFamily, letterSpacing = letterSpacing)
+fun appTypography(letterSpacing: TextUnit, fontFamily: FontFamily = AppFontFamily): Typography {
+    val base = TextStyle(fontFamily = fontFamily, letterSpacing = letterSpacing)
     return Typography(
         displayLarge = base,
         displayMedium = base,

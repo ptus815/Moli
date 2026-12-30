@@ -32,6 +32,7 @@ import com.ljyh.mei.constants.AppAppearance
 import com.ljyh.mei.constants.AppAppearanceKey
 import com.ljyh.mei.constants.ThemeColorMode
 import com.ljyh.mei.constants.ThemeColorModeKey
+import com.ljyh.mei.constants.CustomFontKey
 import com.ljyh.mei.constants.InterfaceLetterSpacingKey
 import com.ljyh.mei.constants.MeshFlowSpeedKey
 import com.ljyh.mei.constants.MeshLowFreqVolumeKey
@@ -127,6 +128,29 @@ fun AppearanceSettings() {
         libraryDefaultPage in libraryDefaultPages -> libraryDefaultPage
         else -> ""
     }
+    val (customFont, setCustomFont) = rememberPreference(CustomFontKey, "")
+    val fontContext = LocalContext.current
+    val fontScope = rememberCoroutineScope()
+    val fontPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            fontScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val dir = java.io.File(fontContext.filesDir, "fonts").apply { mkdirs() }
+                    val target = java.io.File(dir, "custom-font.ttf")
+                    fontContext.contentResolver.openInputStream(uri)?.use { input ->
+                        target.outputStream().use { input.copyTo(it) }
+                    } ?: error("empty font")
+                    // Validate before switching so a bad file cannot break text rendering.
+                    android.graphics.Typeface.createFromFile(target)
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        setCustomFont(target.name + "?v=" + System.currentTimeMillis())
+                    }
+                }
+            }
+        }
+    }
     val (keepScreenOn, setKeepScreenOn) = rememberPreference(PlayerKeepScreenOnKey, false)
     val (originalCover, setOriginalCover) = rememberPreference(OriginalCoverKey, false)
     val (progressStyle, setProgressStyle) = rememberEnumPreference(ProgressBarStyleKey, ProgressBarStyle.LINEAR)
@@ -215,6 +239,13 @@ fun AppearanceSettings() {
                 )
                 AppearanceBottomFloatingSpacing(bottomFloatingExtraSpacing, setBottomFloatingExtraSpacing)
                 AppearanceLetterSpacing(letterSpacing, setLetterSpacing)
+                SettingsEntry(
+                    if (customFont.isBlank()) "自定义字体（当前：默认）" else "自定义字体（当前：已导入，点击更换）",
+                    "textformat",
+                ) { fontPicker.launch(arrayOf("font/*", "application/octet-stream", "*/*")) }
+                if (customFont.isNotBlank()) {
+                    SettingsEntry("恢复默认字体", "arrow.uturn.backward") { setCustomFont("") }
+                }
                 AppearanceToggle(
                     R.string.appearance_horizontal_safe_area,
                     null,

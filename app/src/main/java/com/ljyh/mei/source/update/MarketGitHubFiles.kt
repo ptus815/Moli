@@ -11,7 +11,22 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 
-internal val marketHosts = listOf("raw.githubusercontent.com", "api.github.com")
+internal val marketProxyPrefixes = listOf(
+    "https://cdn.akaere.online/",
+    "https://gh-proxy.com/",
+    "https://ghproxy.icu/",
+    "https://ghm.078465.xyz/",
+    "https://g.blfrp.cn/",
+    "https://gitproxy.127731.xyz/",
+    "https://mousegithubproxy.cc.cd/",
+    "https://gh.monlor.com/",
+    "https://xsadwsd.kdns.fr/",
+    "https://pull.bhop.si/",
+    "https://pull.525301.xyz/",
+)
+
+internal val marketHosts = listOf("raw.githubusercontent.com", "api.github.com") +
+    marketProxyPrefixes.map { it.removePrefix("https://").removeSuffix("/") }
 
 internal fun ScriptNetworkPolicy.marketClient(): OkHttpClient = client.newBuilder()
     .proxy(null)
@@ -67,5 +82,22 @@ internal suspend fun <T> ScriptNetworkPolicy.readMarketFile(
         .apply { parts.drop(3).forEach(::addPathSegment) }
         .addQueryParameter("ref", parts[2]).build()
     val api = request.newBuilder().url(url).header("Accept", "application/vnd.github.raw+json").build()
-    return exchange(client.newCall(api), {}, consume)
+    try {
+        return exchange(client.newCall(api), {}, consume)
+    } catch (error: SourceException) {
+        if (error.code !in setOf(SourceErrorCode.NETWORK, SourceErrorCode.TIMEOUT, SourceErrorCode.NOT_FOUND)) throw error
+    }
+    // GitHub acceleration proxies mirror the same raw file; package digest
+    // and manifest checks by callers still verify integrity.
+    var lastError: SourceException? = null
+    for (prefix in marketProxyPrefixes) {
+        val proxied = request.newBuilder().url(prefix + raw).build()
+        try {
+            return exchange(client.newCall(proxied), {}, consume)
+        } catch (error: SourceException) {
+            if (error.code !in setOf(SourceErrorCode.NETWORK, SourceErrorCode.TIMEOUT, SourceErrorCode.NOT_FOUND)) throw error
+            lastError = error
+        }
+    }
+    throw lastError ?: SourceException(SourceErrorCode.NETWORK)
 }
