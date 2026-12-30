@@ -74,6 +74,10 @@ class SourceUpdateManager internal constructor(
 
     init {
         scope.launch {
+            registry.awaitInitialized()
+            ensureMarketPluginsInstalled()
+        }
+        scope.launch {
             plugins.installed.collect {
                 mutex.withLock {
                     try { publishItems() }
@@ -100,7 +104,6 @@ class SourceUpdateManager internal constructor(
             }
         }
         val native = if (installed.any { it.manifest.compatibility == null }) checkNow() else emptyList()
-        ensureMarketPluginsInstalled()
         native + compatibility.await()
     }
 
