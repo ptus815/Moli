@@ -100,7 +100,28 @@ class SourceUpdateManager internal constructor(
             }
         }
         val native = if (installed.any { it.manifest.compatibility == null }) checkNow() else emptyList()
+        ensureMarketPluginsInstalled()
         native + compatibility.await()
+    }
+
+    /**
+     * Market platforms (QQ, Kugou, Bodian, ...) install themselves on startup
+     * so the home platform picker always lists them; there is no market page
+     * for the user to visit. Already-installed plugins are left untouched,
+     * including ones the user disabled.
+     */
+    suspend fun ensureMarketPluginsInstalled() {
+        try {
+            if (!refreshMarket()) return
+            for (item in state.value.items) {
+                if (item.installedVersion != null) continue
+                try {
+                    installReviewed(prepareMarketInstall(item.entry.packageId))
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { /* One failed platform must not block the rest. */ }
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { /* Offline or market unreachable: retry next startup. */ }
     }
 
     suspend fun setAutoUpdates(enabled: Boolean) {
