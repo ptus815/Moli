@@ -467,6 +467,15 @@ internal fun AppleMusicPlayer(
                                             totalDx += delta.x
                                             totalDy += delta.y
                                             if (!lockedHorizontal) {
+                                                if (totalDy <= -swipeToLyricsThresholdPx &&
+                                                    kotlin.math.abs(totalDy) >= kotlin.math.abs(totalDx)
+                                                ) {
+                                                    // Swipe up opens the play queue.
+                                                    if (startPage == AppleMusicPlayerPage.Artwork) {
+                                                        page = AppleMusicPlayerPage.Queue
+                                                    }
+                                                    break
+                                                }
                                                 if (kotlin.math.abs(totalDy) > touchSlop &&
                                                     kotlin.math.abs(totalDy) >= kotlin.math.abs(totalDx)
                                                 ) {
