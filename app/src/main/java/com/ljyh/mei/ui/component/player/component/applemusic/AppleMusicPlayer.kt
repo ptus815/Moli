@@ -481,11 +481,6 @@ internal fun AppleMusicPlayer(
                                                     }
                                                     break
                                                 }
-                                                if (kotlin.math.abs(totalDy) > touchSlop &&
-                                                    kotlin.math.abs(totalDy) >= kotlin.math.abs(totalDx)
-                                                ) {
-                                                    break
-                                                }
                                                 if (kotlin.math.abs(totalDx) > touchSlop &&
                                                     kotlin.math.abs(totalDx) > kotlin.math.abs(totalDy) * 1.35f
                                                 ) {

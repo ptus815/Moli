@@ -1910,8 +1910,6 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 }
-                                .padding(end = 16.dp, bottom = 180.dp),
-                        )
                         CompositionLocalProvider(LocalGlassBackdrop provides bottomControlsBackdrop) {
                             MeiloXSearchToolbar(
                                 visible = searchToolbarVisible,
