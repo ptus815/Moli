@@ -2077,7 +2077,7 @@ class MainActivity : ComponentActivity() {
                                 onOpenMarket = {
                                     playerLyricsRequest.value = false
                                     if (playerBottomSheetState.isContentVisible) playerBottomSheetState.collapseSoft()
-                                    Screen.SourceMarket.navigate(navController)
+                                    Screen.SourceManagement.navigate(navController)
                                 },
                             )
                         }

@@ -155,8 +155,7 @@ class SourceSearchViewModel @Inject constructor(
         generation++
         viewModelScope.launch {
             preferences.update {
-                if (browseMode.value) it.copy(preferredBrowseProvider = providerId)
-                else it.copy(preferredSearchProvider = providerId)
+                it.copy(preferredBrowseProvider = providerId, preferredSearchProvider = providerId)
             }
         }
     }

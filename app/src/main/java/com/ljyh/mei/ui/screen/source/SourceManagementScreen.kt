@@ -321,8 +321,6 @@ fun SourceManagementScreen(
             }
         } else {
             item { GlasmioGroupedList {
-                GlasmioListRow(title = marketTitle, systemName = "square.grid.2x2", enabled = !working,
-                    onClick = { Screen.SourceMarket.navigate(nav) })
                 GlasmioListRow(
                     title = resources.getString(R.string.source_import_file),
                     subtitle = stringResource(R.string.source_import_file_subtitle),
@@ -339,10 +337,6 @@ fun SourceManagementScreen(
                         onClick = { Screen.SourcePluginSettings.navigate(nav) { addPath(Uri.encode(installed.manifest.id)) } },
                     )
                 }
-            } }
-            item { GlasmioGroupedList {
-                ProviderSetting(resources.getString(R.string.source_default_browse), settings.preferredBrowseProvider, browseReady) { id -> viewModel.update { it.copy(preferredBrowseProvider = id) } }
-                ProviderSetting(resources.getString(R.string.source_default_search), settings.preferredSearchProvider, ready) { id -> viewModel.update { it.copy(preferredSearchProvider = id) } }
             } }
             item { GlasmioGroupedList {
                 GlasmioListRow(title = resources.getString(R.string.source_auto_update), showDisclosure = false, trailing = {
