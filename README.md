@@ -1,6 +1,6 @@
 <div align="center">
 
-# [MeiloX](https://github.com/NEORUAA/MeiloX)
+# [Moli](https://github.com/ptus815/Moli)
 
 <img src="./screenshot/logo.png" width="120px" style="border-radius:12px"/>
 
@@ -56,6 +56,7 @@ MeiloX 是一个基于 [Mei](https://github.com/ljyh223/Mei) 打造的多音源�
 
 MeiloX 的界面、歌词和底层能力受以下项目启发或直接使用其开源组件，感谢所有贡献者：
 
+- [MeiloX](https://github.com/MeiloX/MeiloX)：本项目 fork 自该上游仓库，界面、插件系统与多音源架构源于此；
 - [Mei](https://github.com/ljyh223/Mei)：上游 Android 项目与基础能力；
 - [MeloX](https://github.com/youshen2/MeloX)：iOS 版参考实现与产品方向；
 - [Glasmio](https://github.com/NEORUAA/Glasmio)：高质量的 iOS 动画与界面库；
