@@ -115,16 +115,23 @@ class SourceUpdateManager internal constructor(
      */
     suspend fun ensureMarketPluginsInstalled() {
         try {
-            if (!refreshMarket()) return
+            // A partially resolved market still installs what it resolved;
+            // refreshMarket() returning false must not abort the rest.
+            refreshMarket()
             for (item in state.value.items) {
                 if (item.installedVersion != null) continue
                 try {
                     installReviewed(prepareMarketInstall(item.entry.packageId))
+                    timber.log.Timber.i("Auto-installed market plugin %s", item.entry.packageId)
                 } catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { /* One failed platform must not block the rest. */ }
+                catch (error: Exception) {
+                    timber.log.Timber.w(error, "Auto-install failed for %s", item.entry.packageId)
+                }
             }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { /* Offline or market unreachable: retry next startup. */ }
+        catch (error: Exception) {
+            timber.log.Timber.w(error, "Market plugin auto-install failed; retry next startup")
+        }
     }
 
     suspend fun setAutoUpdates(enabled: Boolean) {
