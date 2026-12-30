@@ -467,12 +467,17 @@ internal fun AppleMusicPlayer(
                                             totalDx += delta.x
                                             totalDy += delta.y
                                             if (!lockedHorizontal) {
-                                                if (totalDy <= -swipeToLyricsThresholdPx &&
+                                                if (kotlin.math.abs(totalDy) >= swipeToLyricsThresholdPx &&
                                                     kotlin.math.abs(totalDy) >= kotlin.math.abs(totalDx)
                                                 ) {
-                                                    // Swipe up opens the play queue.
+                                                    // Short-video style: swipe up for next
+                                                    // queue track, down for previous.
                                                     if (startPage == AppleMusicPlayerPage.Artwork) {
-                                                        page = AppleMusicPlayerPage.Queue
+                                                        if (totalDy < 0) {
+                                                            stateContainer.playerConnection.seekToNext()
+                                                        } else {
+                                                            stateContainer.playerConnection.seekToPrevious()
+                                                        }
                                                     }
                                                     break
                                                 }
