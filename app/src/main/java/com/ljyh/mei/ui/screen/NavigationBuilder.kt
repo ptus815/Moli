@@ -564,6 +564,8 @@ fun navigationEntry(
         path == Screen.DownloadSettings.route -> DownloadSetting()
         path == Screen.StorageManagement.route -> StorageManagementScreen()
         path == Screen.Widgets.route -> WidgetSettingsScreen()
+        path == Screen.AiPetSettings.route -> com.ljyh.mei.ui.screen.pet.AiPetSettingsScreen()
+        path == Screen.AiPetChat.route -> com.ljyh.mei.ui.screen.pet.AiPetChatScreen()
         path == Screen.SourceManagement.route -> com.ljyh.mei.ui.screen.source.SourceManagementScreen()
         path == Screen.SourceMarket.route -> com.ljyh.mei.ui.screen.source.SourceManagementScreen(market = true)
         path.startsWith("${Screen.SourcePluginSettings.route}/") -> {

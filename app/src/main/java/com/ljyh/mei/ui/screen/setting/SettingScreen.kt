@@ -85,13 +85,12 @@ fun SettingScreen() {
             Triple(Screen.ListenTogether, R.string.listen_together, "person.2.wave.2"),
             Triple(Screen.SongRecognition, R.string.song_recognition, "waveform.badge.magnifyingglass"),
         ).filter { it.first.route in profile.featureRoutes }
-        if (extensionScreens.isNotEmpty()) {
-            item("extensions") {
-                SettingsGroup(stringResource(R.string.settings_extensions)) {
-                    extensionScreens.forEachIndexed { index, (screen, title, icon) ->
-                        SettingsEntry(stringResource(title), icon, index > 0) {
-                            screen.navigate(navController) { addQuery("providerId", Uri.encode(profile.providerId)) }
-                        }
+        item("extensions") {
+            SettingsGroup(stringResource(R.string.settings_extensions)) {
+                SettingsEntry("AI 宠物", "pawprint", false) { Screen.AiPetSettings.navigate(navController) }
+                extensionScreens.forEach { (screen, title, icon) ->
+                    SettingsEntry(stringResource(title), icon, true) {
+                        screen.navigate(navController) { addQuery("providerId", Uri.encode(profile.providerId)) }
                     }
                 }
             }

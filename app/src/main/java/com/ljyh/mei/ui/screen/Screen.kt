@@ -40,6 +40,8 @@ sealed class Screen(val route:String) {
     data object DownloadSettings:Screen("setting/download")
     data object StorageManagement:Screen("setting/storage")
     data object Widgets:Screen("setting/widgets")
+    data object AiPetSettings:Screen("setting/ai-pet")
+    data object AiPetChat:Screen("setting/ai-pet/chat")
     data object SourceManagement:Screen("setting/sources")
     data object SourceMarket:Screen("setting/sources/market")
     data object SourcePluginSettings:Screen("setting/sources/plugin")

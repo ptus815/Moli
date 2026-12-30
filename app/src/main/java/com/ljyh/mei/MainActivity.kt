@@ -1910,6 +1910,11 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 }
+                        com.ljyh.mei.ui.screen.pet.FloatingPet(
+                            onClick = { Screen.AiPetChat.navigate(navController) },
+                            modifier = Modifier.align(Alignment.BottomEnd)
+                                .padding(end = 16.dp, bottom = 180.dp),
+                        )
                         CompositionLocalProvider(LocalGlassBackdrop provides bottomControlsBackdrop) {
                             MeiloXSearchToolbar(
                                 visible = searchToolbarVisible,
