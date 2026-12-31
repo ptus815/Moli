@@ -35,6 +35,23 @@
     <queries>
         <package android:name="com.miui.home" />
         <package android:name="com.google.android.gms" />
+        <package android:name="com.android.camera" />
+        <package android:name="com.miui.camera" />
+        <package android:name="com.oplus.camera" />
+        <package android:name="com.oppo.camera" />
+        <package android:name="com.vivo.camera" />
+        <package android:name="com.huawei.camera" />
+        <package android:name="com.sec.android.app.camera" />
+        <package android:name="com.google.android.GoogleCamera" />
+        <intent>
+            <action android:name="android.media.action.STILL_IMAGE_CAMERA_SECURE" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.STILL_IMAGE_CAMERA" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
     </queries>
 
     <!-- Media3 forwards legacy onPlayFromSearch to onSetMediaItems via RequestMetadata. -->
