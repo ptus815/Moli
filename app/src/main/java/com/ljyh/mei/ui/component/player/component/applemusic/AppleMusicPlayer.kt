@@ -319,15 +319,15 @@ internal fun AppleMusicPlayer(
         val previousTop = topSafeArea + verticalBias.coerceAtLeast(with(density) { fmTopInset.toPx() })
 
         val previousStart = (maxWidthPx - previousSize) / 2
-        // BitChord full-bleed edge-to-edge hero artwork: starts flush at y=0 behind the status bar
-        // and dissolves smoothly into FluidBackground right above/behind the title row.
-        val heroArtBottom = (
-            if (showAlbumInfo) albumTop + with(density) { 42.dp.toPx() }
-            else maxHeightPx - measuredControlsHeight
-        ).coerceIn(
-            min(maxWidthPx * 0.92f, maxHeightPx * 0.64f),
-            maxHeightPx * 0.68f,
-        )
+        // BitChord full-bleed edge-to-edge hero artwork: keep height <= screen width (1:1 natural
+        // scale so square album covers are never zoomed/cropped horizontally), flush at y=0 and
+        // dissolving smoothly into FluidBackground above the title row.
+        val maxHeroBottom = if (showAlbumInfo) {
+            albumTop + with(density) { 20.dp.toPx() }
+        } else {
+            maxHeightPx - measuredControlsHeight
+        }
+        val heroArtBottom = min(maxWidthPx, maxHeroBottom).coerceAtLeast(1f)
         val normalBounds = Rect(0f, 0f, maxWidthPx, heroArtBottom)
 
         // Publish cover anchor bounds in root coordinates for the inline rectangular MV player.

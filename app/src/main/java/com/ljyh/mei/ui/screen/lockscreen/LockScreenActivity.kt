@@ -111,7 +111,13 @@ import androidx.media3.common.Player
 import coil3.compose.AsyncImage
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.kyant.shapes.Capsule
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.res.painterResource
+import com.ljyh.mei.MainActivity
+import com.ljyh.mei.R
 import com.ljyh.mei.data.model.MediaMetadata
+import com.ljyh.mei.widget.MusicWidgets
 import com.ljyh.mei.data.model.mediaId
 import com.ljyh.mei.extensions.currentMetadata
 import com.ljyh.mei.extensions.togglePlayPause
@@ -196,7 +202,7 @@ class LockScreenActivity : ComponentActivity() {
                         player = activePlayer,
                         musicService = musicService,
                         onRequestUnlock = ::requestUnlockAndFinish,
-                        onLaunchCamera = ::launchCamera,
+                        onOpenPlayer = ::openPlayerAndFinish,
                     )
                 } else {
                     Box(Modifier.fillMaxSize().background(Color.Black))
@@ -244,13 +250,35 @@ class LockScreenActivity : ComponentActivity() {
         )
     }
 
-    private fun launchCamera() {
-        val intent = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val fallback = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val target = if (intent.resolveActivity(packageManager) != null) intent else fallback
-        runCatching { startActivity(target) }
+    private fun openPlayerAndFinish() {
+        val openPlayerIntent = Intent(this, MainActivity::class.java).apply {
+            action = MusicWidgets.ACTION_OPEN_PLAYER
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP,
+            )
+        }
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        if (keyguard == null || !keyguard.isKeyguardLocked) {
+            runCatching { startActivity(openPlayerIntent) }
+            finish()
+            return
+        }
+        keyguard.requestDismissKeyguard(
+            this,
+            object : KeyguardManager.KeyguardDismissCallback() {
+                override fun onDismissSucceeded() {
+                    runCatching { startActivity(openPlayerIntent) }
+                    finish()
+                }
+
+                override fun onDismissError() {
+                    runCatching { startActivity(openPlayerIntent) }
+                    finish()
+                }
+            },
+        )
     }
 
     companion object {
@@ -277,7 +305,7 @@ private fun LockScreen(
     player: Player,
     musicService: MusicService?,
     onRequestUnlock: () -> Unit,
-    onLaunchCamera: () -> Unit,
+    onOpenPlayer: () -> Unit,
 ) {
     var metadata by remember(player) { mutableStateOf(player.currentMetadata) }
     var isPlaying by remember(player) { mutableStateOf(player.isPlaying) }
@@ -486,11 +514,9 @@ private fun LockScreen(
                         torchOn = next
                     }
                 }
-                LockScreenCircleButton(
-                    systemName = "camera.fill",
+                LockScreenAppIconButton(
                     backdrop = backdrop,
-                    active = false,
-                    onClick = onLaunchCamera,
+                    onClick = onOpenPlayer,
                 )
             }
 
@@ -1066,6 +1092,46 @@ private fun LockScreenCircleButton(
             tint = if (active) Color.Black else Color.White.copy(alpha = 0.90f),
             size = 21.dp,
             weight = FontWeight.Medium,
+        )
+    }
+}
+
+@Composable
+private fun LockScreenAppIconButton(
+    backdrop: Backdrop,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(52.dp)
+            .drawBackdrop(
+                backdrop = backdrop,
+                shape = { CircleShape },
+                effects = {
+                    blur(22.dp.toPx())
+                    lens(
+                        refractionHeight = 12.dp.toPx(),
+                        refractionAmount = 22.dp.toPx(),
+                        chromaticAberration = false,
+                    )
+                },
+                onDrawSurface = {
+                    drawRect(Color(0xFF141418).copy(alpha = 0.34f))
+                },
+            )
+            .border(0.75.dp, GLASS_RIM_BRUSH, CircleShape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            painter = painterResource(R.drawable.ic_notification_app),
+            contentDescription = null,
+            colorFilter = ColorFilter.tint(Color.White.copy(alpha = 0.90f)),
+            modifier = Modifier.size(24.dp),
         )
     }
 }
