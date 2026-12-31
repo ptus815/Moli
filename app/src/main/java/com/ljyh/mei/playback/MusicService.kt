@@ -315,7 +315,7 @@ class MusicService : MediaLibraryService(),
 
     private fun showLockScreenIfEnabled() {
         scope.launch {
-            if (!(dataStore.data.firstOrNull()?.get(MusicLockScreenEnabledKey) ?: true)) return@launch
+            if (!(dataStore.data.firstOrNull()?.get(MusicLockScreenEnabledKey) ?: false)) return@launch
             val keyguard = getSystemService(KeyguardManager::class.java) ?: return@launch
             // 亮屏瞬间钥匙屏可能还没锁上，等一拍再判断，避免在桌面或已解锁状态下误弹锁屏。
             if (!keyguard.isKeyguardLocked) delay(400)
@@ -331,16 +331,19 @@ class MusicService : MediaLibraryService(),
      */
     private fun showLockScreen() {
         if (LockScreenActivity.isVisible) return
-        if (LockScreenPermissions.hasOverlayPermission(this)) {
-            val launched = runCatching {
+        val launched = LockScreenPermissions.hasOverlayPermission(this) &&
+            runCatching {
                 startActivity(
                     Intent(this, LockScreenActivity::class.java)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
                 )
             }.isSuccess
-            if (launched) return
+        if (!launched) showLockScreenNotification()
+        // 稍后核对界面是否真的到了前台：被厂商拦下时，设置页要能明确告诉用户差哪两项。
+        scope.launch {
+            delay(1_500)
+            LockScreenPermissions.lastLaunchFailed = !LockScreenActivity.isVisible
         }
-        showLockScreenNotification()
     }
 
     private fun showLockScreenNotification() {
