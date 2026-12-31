@@ -452,8 +452,8 @@ private fun LockScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 18.dp),
         ) {
-            Spacer(Modifier.height(22.dp))
-            LockScreenHeader(backdrop = backdrop)
+            Spacer(Modifier.height(12.dp))
+            LockScreenHeader()
 
             Box(
                 modifier = Modifier
@@ -533,15 +533,9 @@ private fun LockScreen(
     }
 }
 
-/**
- * BitChord / iOS 26 风格大号液态玻璃锁屏时钟。
- * 独立作用域：仅按分钟对齐刷新，不触发整块锁屏重组。
- */
+/** 时间头。独立作用域：只按分钟对齐刷新，不会带着整块锁屏一起重组。 */
 @Composable
-private fun LockScreenHeader(
-    backdrop: Backdrop,
-    modifier: Modifier = Modifier,
-) {
+private fun LockScreenHeader(modifier: Modifier = Modifier) {
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -551,134 +545,43 @@ private fun LockScreenHeader(
         }
     }
 
-    val timeText = remember(now.hour, now.minute) { now.format(BITCHORD_CLOCK_TIME_FORMATTER) }
+    val timeText = remember(now.hour, now.minute) { now.format(LOCK_SCREEN_TIME_FORMATTER) }
     val dateHeaderText = remember(now.year, now.monthValue, now.dayOfMonth) {
-        formatBitChordLockScreenDate(now)
+        formatLockScreenDateHeader(now)
     }
 
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
     ) {
         Text(
-            text = dateHeaderText,
-            style = TextStyle(
-                color = Color.White.copy(alpha = 0.92f),
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.4.sp,
-                shadow = Shadow(
-                    color = Color.Black.copy(alpha = 0.34f),
-                    offset = Offset(0f, 2f),
-                    blurRadius = 10f,
-                ),
-            ),
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(2.dp))
-        GlassClockText(
             text = timeText,
-            backdrop = backdrop,
-            fontSize = 102.sp,
+            color = Color.White,
+            fontSize = 21.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            style = TextStyle(
+                fontFeatureSettings = "tnum",
+                shadow = CLOCK_TEXT_SHADOW,
+            ),
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = dateHeaderText,
+            color = Color.White.copy(alpha = 0.96f),
+            fontSize = 18.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            style = TextStyle(shadow = CLOCK_TEXT_SHADOW),
         )
     }
 }
-
-/**
- * iOS 26 液态玻璃时钟字形：将时钟文字转为真实矢量字形 Path，
- * 对字形内部采样背景毛玻璃折射，并叠加顶部高光内描边与柔和投影。
- */
-@Composable
-private fun GlassClockText(
-    text: String,
-    backdrop: Backdrop,
-    fontSize: TextUnit,
-    modifier: Modifier = Modifier,
-) {
-    val density = LocalDensity.current
-    val textSizePx = with(density) { fontSize.toPx() }
-    val padPx = with(density) { 8.dp.toPx() }
-    val rimStrokePx = with(density) { 2.4.dp.toPx() }
-    val shadowOffsetY = with(density) { 4.dp.toPx() }
-
-    val glyphGeometry = remember(text, textSizePx, padPx) {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = textSizePx
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            letterSpacing = -0.02f
-        }
-        val androidPath = android.graphics.Path()
-        paint.getTextPath(text, 0, text.length, 0f, 0f, androidPath)
-        val bounds = AndroidRect()
-        paint.getTextBounds(text, 0, text.length, bounds)
-
-        val widthPx = (bounds.width().toFloat() + padPx * 2f).coerceAtLeast(1f)
-        val heightPx = (bounds.height().toFloat() + padPx * 2f).coerceAtLeast(1f)
-
-        androidPath.offset(padPx - bounds.left.toFloat(), padPx - bounds.top.toFloat())
-        val composePath = androidPath.asComposePath()
-        val shape = GenericShape { _, _ -> addPath(composePath) }
-        GlassGlyphGeometry(
-            path = composePath,
-            shape = shape,
-            widthDp = with(density) { widthPx.toDp() },
-            heightDp = with(density) { heightPx.toDp() },
-        )
-    }
-
-    Box(
-        modifier = modifier.size(glyphGeometry.widthDp, glyphGeometry.heightDp),
-    ) {
-        // Soft drop shadow behind the glass numerals for contrast on bright covers.
-        Canvas(Modifier.fillMaxSize()) {
-            translate(top = shadowOffsetY) {
-                drawPath(
-                    path = glyphGeometry.path,
-                    color = Color.Black.copy(alpha = 0.28f),
-                )
-            }
-        }
-        // Frosted liquid-glass backdrop clipped strictly to the numeral glyph outlines.
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawBackdrop(
-                    backdrop = backdrop,
-                    shape = { glyphGeometry.shape },
-                    effects = {
-                        blur(14.dp.toPx())
-                        lens(
-                            refractionHeight = 14.dp.toPx(),
-                            refractionAmount = 22.dp.toPx(),
-                            chromaticAberration = false,
-                        )
-                    },
-                    onDrawSurface = {
-                        drawRect(brush = GLASS_CLOCK_FILL_BRUSH)
-                    },
-                ),
-        )
-        // Specular inner rim highlight along glyph contours.
-        Canvas(Modifier.fillMaxSize()) {
-            clipPath(glyphGeometry.path) {
-                drawPath(
-                    path = glyphGeometry.path,
-                    brush = GLASS_CLOCK_RIM_BRUSH,
-                    style = Stroke(width = rimStrokePx),
-                )
-            }
-        }
-    }
-}
-
-private data class GlassGlyphGeometry(
-    val path: Path,
-    val shape: GenericShape,
-    val widthDp: Dp,
-    val heightDp: Dp,
-)
 
 /** 锁屏实时歌词浮层（点击卡片右下角歌词按钮切换）。 */
 @Composable
@@ -1128,10 +1031,12 @@ private fun LockScreenAppIconButton(
         contentAlignment = Alignment.Center,
     ) {
         Image(
-            painter = painterResource(R.drawable.ic_notification_app),
+            painter = painterResource(R.drawable.logo),
             contentDescription = null,
-            colorFilter = ColorFilter.tint(Color.White.copy(alpha = 0.90f)),
-            modifier = Modifier.size(24.dp),
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape),
         )
     }
 }
@@ -1157,7 +1062,12 @@ private fun findFlashCameraId(cameraManager: CameraManager?): String? {
     }.getOrNull()
 }
 
-private val BITCHORD_CLOCK_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("H:mm")
+private val LOCK_SCREEN_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+private val CLOCK_TEXT_SHADOW = Shadow(
+    color = Color.Black.copy(alpha = 0.36f),
+    offset = Offset(0f, 2f),
+    blurRadius = 10f,
+)
 private val LOCK_SCREEN_FALLBACK_DATE_FORMATTER: DateTimeFormatter =
     DateTimeFormatter.ofPattern("MMM d, EEE · yyyy", Locale.ENGLISH)
 private val BITCHORD_ENGLISH_DATE_FORMATTER: DateTimeFormatter =

@@ -42,7 +42,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.graphics.LayerOutsets
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -143,16 +147,8 @@ fun PlayerControlsSection(
                     .playerAdditiveBlend(),
             )
 
-            Spacer(Modifier.height(4.dp))
-
-            PlayerOutputDeviceLabel(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 32.dp),
-            )
-
             Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(16.dp))
         } else {
             Spacer(Modifier.height(16.dp))
         }
@@ -318,12 +314,9 @@ private fun BitChordBottomActionRow(
             pressedAlpha = pressedAlpha,
             onClick = { openSystemAudioOutputSwitcher(context) },
         ) {
-            SfIcon(
-                systemName = "dot.radiowaves.left.and.right",
-                contentDescription = null,
+            AirPlayAudioIcon(
                 tint = Color.White,
-                size = 23.dp,
-                weight = FontWeight.Medium,
+                modifier = Modifier.size(24.dp),
             )
         }
 
@@ -339,62 +332,43 @@ private fun BitChordBottomActionRow(
     }
 }
 
-/** 底部当前音频输出设备名称（如蓝牙耳机名或手机型号）。 */
+/** BitChord / Apple Music 同款 AirPlay 音频输出图标（三层同心圆弧 + 底部实心三角）。 */
 @Composable
-private fun PlayerOutputDeviceLabel(modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val audioManager = remember(context) {
-        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    }
-    var deviceName by remember { mutableStateOf(resolveOutputDeviceName(audioManager)) }
+private fun AirPlayAudioIcon(
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val cx = w / 2f
+        val cy = h * 0.46f
+        val strokeWidth = w * 0.082f
+        val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Round)
 
-    DisposableEffect(context, audioManager) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context?, intent: Intent?) {
-                deviceName = resolveOutputDeviceName(audioManager)
-            }
-        }
-        val filter = IntentFilter().apply {
-            addAction(AudioManager.ACTION_HEADSET_PLUG)
-            addAction("android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED")
-            addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
-        }
-        runCatching {
-            ContextCompat.registerReceiver(
-                context,
-                receiver,
-                filter,
-                ContextCompat.RECEIVER_NOT_EXPORTED,
+        // Three concentric arcs open at the bottom for the triangle
+        val radii = floatArrayOf(w * 0.42f, w * 0.28f, w * 0.14f)
+        for (r in radii) {
+            drawArc(
+                color = tint,
+                startAngle = 132f,
+                sweepAngle = 276f,
+                useCenter = false,
+                topLeft = Offset(cx - r, cy - r),
+                size = Size(r * 2f, r * 2f),
+                style = stroke,
             )
         }
-        onDispose {
-            runCatching { context.unregisterReceiver(receiver) }
+
+        // Solid upward triangle at the bottom center
+        val triPath = Path().apply {
+            moveTo(cx, h * 0.57f)
+            lineTo(cx - w * 0.23f, h * 0.89f)
+            lineTo(cx + w * 0.23f, h * 0.89f)
+            close()
         }
+        drawPath(path = triPath, color = tint)
     }
-
-    Text(
-        text = deviceName,
-        color = Color.White.copy(alpha = 0.45f),
-        fontSize = 12.sp,
-        fontWeight = FontWeight.Medium,
-        textAlign = TextAlign.Center,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = modifier,
-    )
-}
-
-private fun resolveOutputDeviceName(audioManager: AudioManager?): String {
-    val external = runCatching {
-        audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.firstOrNull { device ->
-            device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                device.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-                device.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-                device.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
-                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && device.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
-        }?.productName?.toString()?.takeIf { it.isNotBlank() }
-    }.getOrNull()
-    return external ?: Build.MODEL.orEmpty().ifBlank { "Phone" }
 }
 
 private fun openSystemAudioOutputSwitcher(context: Context) {
