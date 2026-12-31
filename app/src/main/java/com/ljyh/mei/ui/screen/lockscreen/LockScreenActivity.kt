@@ -130,6 +130,8 @@ private fun LockScreen(player: Player) {
     val durationMs = player.duration.coerceAtLeast(1L)
     val fraction = scrubFraction ?: (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
 
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var torchOn by remember { mutableStateOf(false) }
     var now by remember { mutableStateOf(java.time.LocalDateTime.now()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -180,7 +182,8 @@ private fun LockScreen(player: Player) {
             Column(
                 modifier = Modifier.fillMaxWidth()
                     .clip(RoundedCornerShape(28.dp))
-                    .background(Color.Black.copy(alpha = 0.28f))
+                    .background(Color.White.copy(alpha = 0.18f))
+                    .androidx.compose.foundation.border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(28.dp))
                     .padding(horizontal = 22.dp, vertical = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -233,13 +236,44 @@ private fun LockScreen(player: Player) {
                 }
             }
 
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(22.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                LockScreenCircleButton("flashlight.on.fill") {
+                    val cameraManager = context.getSystemService(android.hardware.camera2.CameraManager::class.java)
+                    torchOn = !torchOn
+                    cameraManager.setTorchMode(cameraManager.cameraIdList[0], torchOn)
+                }
+                LockScreenCircleButton("camera.fill") {
+                    context.startActivity(
+                        Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }
+            }
+            Spacer(Modifier.height(18.dp))
             Box(
                 Modifier.align(Alignment.CenterHorizontally).padding(bottom = 12.dp)
                     .size(width = 140.dp, height = 5.dp)
                     .clip(Capsule()).background(Color.White.copy(alpha = 0.7f)),
             )
         }
+    }
+}
+
+@Composable
+private fun LockScreenCircleButton(systemName: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier.size(54.dp)
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .background(Color.White.copy(alpha = 0.22f))
+            .androidx.compose.foundation.border(1.dp, Color.White.copy(alpha = 0.35f), androidx.compose.foundation.shape.CircleShape)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        SfIcon(systemName = systemName, contentDescription = null, tint = Color.White, size = 24.dp)
     }
 }
 
