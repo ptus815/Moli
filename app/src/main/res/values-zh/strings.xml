@@ -408,6 +408,9 @@
     <string name="loop_playback">循环播放</string>
     <string name="music_lock_screen">音乐锁屏</string>
     <string name="music_lock_screen_description">播放音乐时息屏后显示 Moli 专属锁屏界面</string>
+    <string name="music_lock_screen_permission_title">锁屏显示需要授权</string>
+    <string name="music_lock_screen_permission_message">要从后台弹出锁屏界面，需要「显示在其他应用上层」或「全屏通知」其中之一；都没有时，只有你自己点开应用才会出现。ColorOS / HyperOS 还需在应用信息里允许「锁屏显示」和「后台弹出界面」。</string>
+    <string name="music_lock_screen_permission_grant">去开启</string>
     <string name="allow_concurrent_playback">允许与其他应用同时播放</string>
     <string name="skip_unavailable">无音频源时播放下一首</string>
     <string name="previous_behavior">播放超过 3 秒时上一首按钮从头播放</string>

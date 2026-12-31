@@ -672,7 +672,7 @@
             android:exported="false"
             android:launchMode="singleInstance"
             android:showWhenLocked="true"
-            android:theme="@style/Theme.Music" />
+            android:theme="@style/Theme.Music.LockScreen" />
 
         <service
             android:name=".playback.MusicService"

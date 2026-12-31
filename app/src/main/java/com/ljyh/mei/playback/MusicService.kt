@@ -1,8 +1,9 @@
 package com.ljyh.mei.playback
 
-import android.app.PendingIntent
+import android.app.KeyguardManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import android.content.BroadcastReceiver
@@ -57,8 +58,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.analytics.AnalyticsListener
-import androidx.media3.exoplayer.analytics.PlaybackStats
-import androidx.media3.exoplayer.analytics.PlaybackStatsListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
@@ -81,6 +80,7 @@ import com.google.common.util.concurrent.SettableFuture
 import com.ljyh.mei.MainActivity
 import com.ljyh.mei.ui.component.player.floatingLyricsPipParams
 import com.ljyh.mei.ui.screen.lockscreen.LockScreenActivity
+import com.ljyh.mei.ui.screen.lockscreen.LockScreenPermissions
 import com.ljyh.mei.ui.component.player.hasFloatingLyricsBackgroundPermission
 import androidx.lifecycle.Lifecycle
 import com.ljyh.mei.R
@@ -166,8 +166,7 @@ import javax.inject.Inject
 @UnstableApi
 @AndroidEntryPoint
 class MusicService : MediaLibraryService(),
-    Player.Listener,
-    PlaybackStatsListener.Callback {
+    Player.Listener {
 
     lateinit var player: StableDeckPlayer
     val beatMeter = PlaybackBeatMeter()
@@ -298,15 +297,13 @@ class MusicService : MediaLibraryService(),
     private var sourceUpdateRestoreBarrier: kotlinx.coroutines.Deferred<Unit>? = null
 
     private var lockScreenArmed = false
+    private var lockScreenChannelReady = false
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
-                Intent.ACTION_SCREEN_OFF -> {
-                    lockScreenArmed = player.isPlaying
-                    if (lockScreenArmed) showLockScreenIfEnabled()
-                }
-                // Screen-off launch can be dropped before the keyguard
-                // locks; relaunch when the user wakes the phone.
+                // 息屏时只记下「待会儿要出锁屏」。灭屏瞬间启动既容易被系统丢弃，
+                // 又会和系统钥匙屏的显示抢跑，于是出现「先 Moli 再系统」的双层观感。
+                Intent.ACTION_SCREEN_OFF -> lockScreenArmed = player.isPlaying
                 Intent.ACTION_SCREEN_ON -> if (lockScreenArmed && player.playWhenReady) {
                     lockScreenArmed = false
                     showLockScreenIfEnabled()
@@ -318,25 +315,45 @@ class MusicService : MediaLibraryService(),
 
     private fun showLockScreenIfEnabled() {
         scope.launch {
-            if (dataStore.data.firstOrNull()?.get(MusicLockScreenEnabledKey) ?: true) {
-                showLockScreen()
-            }
+            if (!(dataStore.data.firstOrNull()?.get(MusicLockScreenEnabledKey) ?: true)) return@launch
+            val keyguard = getSystemService(KeyguardManager::class.java) ?: return@launch
+            // 亮屏瞬间钥匙屏可能还没锁上，等一拍再判断，避免在桌面或已解锁状态下误弹锁屏。
+            if (!keyguard.isKeyguardLocked) delay(400)
+            if (keyguard.isKeyguardLocked) showLockScreen()
         }
     }
 
+    /**
+     * 只保留一条启动链：
+     * - 有「显示在其他应用上层」→ 后台直接启动界面；
+     * - 没有 → 交给全屏通知，由系统在锁屏之上拉起。
+     * 两条同时用会让界面被反复推到最前面，正是闪烁与「双锁屏」的另一个来源。
+     */
     private fun showLockScreen() {
-        startActivity(
-            Intent(this, LockScreenActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-        )
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(
-            NotificationChannel(LOCK_SCREEN_CHANNEL_ID, "音乐锁屏", NotificationManager.IMPORTANCE_HIGH)
-                .apply {
-                    setSound(null, null)
-                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
-                },
-        )
+        if (LockScreenActivity.isVisible) return
+        if (LockScreenPermissions.hasOverlayPermission(this)) {
+            val launched = runCatching {
+                startActivity(
+                    Intent(this, LockScreenActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                )
+            }.isSuccess
+            if (launched) return
+        }
+        showLockScreenNotification()
+    }
+
+    private fun showLockScreenNotification() {
+        if (!lockScreenChannelReady) {
+            getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel(LOCK_SCREEN_CHANNEL_ID, "音乐锁屏", NotificationManager.IMPORTANCE_HIGH)
+                    .apply {
+                        setSound(null, null)
+                        lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                    },
+            )
+            lockScreenChannelReady = true
+        }
         val pendingIntent = PendingIntent.getActivity(
             this, 0,
             Intent(this, LockScreenActivity::class.java)
@@ -664,6 +681,8 @@ class MusicService : MediaLibraryService(),
         periodicSnapshotJob = scope.launch {
             while (true) {
                 delay(PLAYBACK_SNAPSHOT_INTERVAL_MS)
+                // 没在播放时位置不会前进，把整条队列重新序列化落盘纯属浪费 IO。
+                if (player.playbackState == Player.STATE_IDLE) continue
                 persistPlaybackSnapshot()
             }
         }
@@ -1987,12 +2006,6 @@ class MusicService : MediaLibraryService(),
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = mediaSession
-    override fun onPlaybackStatsReady(
-        eventTime: AnalyticsListener.EventTime,
-        playbackStats: PlaybackStats
-    ) {
-
-    }
 
     private fun createDataSourceFactory(): DataSource.Factory = DataSource.Factory {
         val simpleCache = CacheManager.getSimpleCache(context)

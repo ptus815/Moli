@@ -29,6 +29,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
@@ -243,12 +244,13 @@ private fun MiniPlayerContent(
         derivedStateOf { sheet?.isTransitioning == true }
     }
     val playerConnection = LocalPlayerConnection.current
-    val isPlaying = playerConnection?.isPlaying?.collectAsState()?.value == true
-    val playbackState = playerConnection?.playbackState?.collectAsState()?.value ?: Player.STATE_IDLE
-    val error = playerConnection?.error?.collectAsState()?.value
-    val mediaMetadata = playerConnection?.mediaMetadata?.collectAsState()?.value
+    // lifecycle-aware：退到后台就停止收集，别再让常驻的小播放器一直订阅。
+    val isPlaying = playerConnection?.isPlaying?.collectAsStateWithLifecycle()?.value == true
+    val playbackState = playerConnection?.playbackState?.collectAsStateWithLifecycle()?.value ?: Player.STATE_IDLE
+    val error = playerConnection?.error?.collectAsStateWithLifecycle()?.value
+    val mediaMetadata = playerConnection?.mediaMetadata?.collectAsStateWithLifecycle()?.value
     val hasTrack = mediaMetadata != null && !restoring
-    val canSkipNext = hasTrack && playerConnection?.canSkipNext?.collectAsState()?.value == true
+    val canSkipNext = hasTrack && playerConnection?.canSkipNext?.collectAsStateWithLifecycle()?.value == true
     var nextClickCount by remember { mutableIntStateOf(0) }
     val playPauseDescription = stringResource(if (isPlaying) R.string.player_pause else R.string.player_play)
     val nextDescription = stringResource(R.string.player_next)

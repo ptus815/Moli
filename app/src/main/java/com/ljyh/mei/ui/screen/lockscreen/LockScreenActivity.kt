@@ -11,12 +11,12 @@ import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.icu.util.ChineseCalendar
-import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.provider.MediaStore
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -24,14 +24,17 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +47,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -56,6 +60,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,6 +71,8 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -80,6 +87,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
@@ -88,6 +96,7 @@ import androidx.media3.common.Player
 import coil3.compose.AsyncImage
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.kyant.shapes.Capsule
+import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.extensions.currentMetadata
 import com.ljyh.mei.extensions.togglePlayPause
 import com.ljyh.mei.playback.MusicService
@@ -98,13 +107,23 @@ import io.github.neoruaa.glasmio.glass.render.drawBackdrop
 import io.github.neoruaa.glasmio.glass.render.effects.blur
 import io.github.neoruaa.glasmio.glass.render.effects.lens
 import io.github.neoruaa.glasmio.icons.SfIcon
-import java.time.DayOfWeek
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
+/**
+ * 音乐锁屏。
+ *
+ * 「双锁屏」的成因与这里的处理：
+ * - 界面用 [ComponentActivity.setShowWhenLocked] 贴在系统钥匙屏之上，钥匙屏本身并不会消失，
+ *   于是上滑之后又看到一次系统锁屏。这里提供上滑手势：未设置安全锁屏时直接收起系统钥匙屏
+ *   （一次上滑就进桌面），设置了安全锁屏才把认证交还给系统。
+ * - 拉起路线只保留一条（见 MusicService.showLockScreen），不再同时 startActivity + 全屏通知，
+ *   避免两套启动链反复把界面推到最前面造成闪烁。
+ */
 class LockScreenActivity : ComponentActivity() {
 
     private var player by mutableStateOf<Player?>(null)
@@ -131,24 +150,64 @@ class LockScreenActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(transparent),
         )
         setShowWhenLocked(true)
+        // 息屏后系统可能刚好在灭屏，要求这次启动顺带点亮屏幕，避免界面挂在熄灭的屏幕上不显示。
+        setTurnScreenOn(true)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        isVisible = true
         NotificationManagerCompat.from(this).cancel(NOTIFICATION_ID)
         bindService(Intent(this, MusicService::class.java), connection, BIND_AUTO_CREATE)
         registerReceiver(userPresentReceiver, IntentFilter(Intent.ACTION_USER_PRESENT))
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                player?.let { LockScreen(it, activity = this) }
+                val currentPlayer = player
+                if (currentPlayer != null) {
+                    LockScreen(
+                        player = currentPlayer,
+                        onRequestUnlock = ::requestUnlock,
+                        onLaunchCamera = { launchSystemCamera(this) },
+                    )
+                }
             }
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        isVisible = true
+    }
+
+    override fun onStop() {
+        isVisible = false
+        super.onStop()
+    }
+
     override fun onDestroy() {
-        unregisterReceiver(userPresentReceiver)
-        unbindService(connection)
+        isVisible = false
+        runCatching { unregisterReceiver(userPresentReceiver) }
+        runCatching { unbindService(connection) }
         super.onDestroy()
+    }
+
+    /**
+     * 上滑解锁：
+     * - 设备没有设置安全锁屏 → 顺手收起系统钥匙屏，用户一步到桌面，等于被这块锁屏接管；
+     * - 设备有密码 / 图案 / 生物识别 → 收起本界面，把认证画面让给系统（这一步绕不过去）。
+     */
+    private fun requestUnlock() {
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        if (keyguard != null && keyguard.isKeyguardLocked && !keyguard.isDeviceSecure) {
+            runCatching { keyguard.requestDismissKeyguard(this, null) }
+        }
+        finish()
     }
 
     companion object {
         const val NOTIFICATION_ID = 0x4C4F434B
+
+        /** 供 [MusicService] 判断是否还需要再次拉起，避免重复启动同一块锁屏。 */
+        @Volatile
+        var isVisible: Boolean = false
+            private set
     }
 }
 
@@ -189,12 +248,11 @@ private val CARD_SHAPE = ContinuousRoundedRectangle(28.dp)
 @Composable
 private fun LockScreen(
     player: Player,
-    activity: ComponentActivity,
+    onRequestUnlock: () -> Unit,
+    onLaunchCamera: () -> Unit,
 ) {
     var metadata by remember { mutableStateOf(player.currentMetadata) }
     var isPlaying by remember { mutableStateOf(player.isPlaying) }
-    var positionMs by remember { mutableLongStateOf(player.currentPosition) }
-    var scrubFraction by remember { mutableStateOf<Float?>(null) }
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -209,16 +267,6 @@ private fun LockScreen(
         player.addListener(listener)
         onDispose { player.removeListener(listener) }
     }
-
-    LaunchedEffect(player) {
-        while (true) {
-            positionMs = player.currentPosition
-            delay(500)
-        }
-    }
-
-    val durationMs = player.duration.coerceAtLeast(1L)
-    val fraction = scrubFraction ?: (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
 
     val context = LocalContext.current
     val cameraManager = remember(context) { context.getSystemService(CameraManager::class.java) }
@@ -244,24 +292,45 @@ private fun LockScreen(
         }
     }
 
-    var now by remember { mutableStateOf(LocalDateTime.now()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            now = LocalDateTime.now()
-            delay(1000)
-        }
-    }
-
-    val timeText = remember(now.hour, now.minute) { now.format(LOCK_SCREEN_TIME_FORMATTER) }
-    val dateHeaderText = remember(now.year, now.monthValue, now.dayOfMonth) {
-        formatLockScreenDateHeader(now)
-    }
-
     val backdrop = rememberLayerBackdrop()
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    // 上滑解锁：拖动时跟手，松手判定，未达阈值回弹。
+    var dragging by remember { mutableStateOf(false) }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+    val settledOffset by animateFloatAsState(
+        targetValue = if (dragging) dragOffset else 0f,
+        animationSpec = tween(durationMillis = if (dragging) 0 else 220),
+        label = "lock-screen-drag",
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .offset { IntOffset(0, settledOffset.roundToInt()) }
+            .background(Color.Black)
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        if (!dragging) dragging = true
+                        dragOffset = (dragOffset + dragAmount).coerceAtMost(0f)
+                    },
+                    onDragEnd = {
+                        val shouldUnlock = dragOffset < -size.height * 0.12f
+                        dragging = false
+                        dragOffset = 0f
+                        if (shouldUnlock) onRequestUnlock()
+                    },
+                    onDragCancel = {
+                        dragging = false
+                        dragOffset = 0f
+                    },
+                )
+            },
+    ) {
         // Atmospheric blurred album backdrop + cleanly framed hero artwork blended seamlessly
         // so Apple Music lock screen glass cards sample rich frosted artwork behind them.
+        // 这里只依赖 metadata，播放进度 / 时钟的变化不再触发这层重绘。
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -309,172 +378,11 @@ private fun LockScreen(
                 .padding(horizontal = 18.dp),
         ) {
             Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-            ) {
-                Text(
-                    text = timeText,
-                    color = Color.White,
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false,
-                    style = TextStyle(
-                        fontFeatureSettings = "tnum",
-                        shadow = CLOCK_TEXT_SHADOW,
-                    ),
-                )
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    text = dateHeaderText,
-                    color = Color.White.copy(alpha = 0.96f),
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(shadow = CLOCK_TEXT_SHADOW),
-                )
-            }
+            LockScreenHeader()
 
             Spacer(Modifier.weight(1f))
 
-            // Apple Music Liquid Glass control card matching iOS lock screen layout.
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .drawBackdrop(
-                        backdrop = backdrop,
-                        shape = { CARD_SHAPE },
-                        effects = {
-                            blur(26.dp.toPx())
-                            lens(
-                                refractionHeight = 14.dp.toPx(),
-                                refractionAmount = 22.dp.toPx(),
-                                depthEffect = true,
-                            )
-                        },
-                        highlight = null,
-                        shadow = null,
-                        onDrawSurface = {
-                            drawRect(Color.White.copy(alpha = 0.16f))
-                            drawRect(Color.Black.copy(alpha = 0.10f))
-                        },
-                    )
-                    .border(0.8.dp, GLASS_RIM_BRUSH, CARD_SHAPE)
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 32.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            text = metadata?.title.orEmpty(),
-                            color = Color.White,
-                            fontSize = 17.sp,
-                            lineHeight = 22.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = metadata?.artists?.joinToString(" / ") { it.name }.orEmpty(),
-                            color = Color.White.copy(alpha = 0.72f),
-                            fontSize = 15.sp,
-                            lineHeight = 19.sp,
-                            fontWeight = FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                    LockScreenWaveform(
-                        isPlaying = isPlaying,
-                        modifier = Modifier.align(Alignment.CenterEnd),
-                    )
-                }
-
-                Spacer(Modifier.height(14.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val elapsedMs = (fraction * durationMs).toLong()
-                    Text(
-                        text = formatTime(elapsedMs),
-                        color = Color.White.copy(alpha = 0.76f),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                    )
-                    LockScreenProgressBar(
-                        fraction = fraction,
-                        onScrub = { scrubFraction = it },
-                        onScrubFinished = { target ->
-                            player.seekTo((target * durationMs).toLong())
-                            scrubFraction = null
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 10.dp),
-                    )
-                    Text(
-                        text = "-" + formatTime((durationMs - elapsedMs).coerceAtLeast(0L)),
-                        color = Color.White.copy(alpha = 0.76f),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                    )
-                }
-
-                Spacer(Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    LockScreenButton("star", iconSize = 21.dp, touchSize = 44.dp) {}
-                    LockScreenButton("backward.fill", iconSize = 28.dp, touchSize = 48.dp) {
-                        player.seekToPrevious()
-                    }
-                    LockScreenButton(
-                        systemName = if (isPlaying) "pause.fill" else "play.fill",
-                        iconSize = 36.dp,
-                        touchSize = 54.dp,
-                    ) {
-                        player.togglePlayPause()
-                    }
-                    LockScreenButton("forward.fill", iconSize = 28.dp, touchSize = 48.dp) {
-                        player.seekToNext()
-                    }
-                    LockScreenButton("airplayaudio", iconSize = 21.dp, touchSize = 44.dp) {
-                        runCatching {
-                            context.getSystemService(AudioManager::class.java)?.adjustStreamVolume(
-                                AudioManager.STREAM_MUSIC,
-                                AudioManager.ADJUST_SAME,
-                                AudioManager.FLAG_SHOW_UI,
-                            )
-                        }
-                    }
-                }
-            }
+            LockScreenControlCard(player = player, metadata = metadata, isPlaying = isPlaying, backdrop = backdrop)
 
             Spacer(Modifier.height(26.dp))
 
@@ -502,9 +410,8 @@ private fun LockScreen(
                     systemName = "camera.fill",
                     backdrop = backdrop,
                     active = false,
-                ) {
-                    launchSystemCamera(activity)
-                }
+                    onClick = onLaunchCamera,
+                )
             }
 
             Spacer(Modifier.height(18.dp))
@@ -520,6 +427,219 @@ private fun LockScreen(
     }
 }
 
+/** 时间头。独立作用域：只按分钟对齐刷新，不会带着整块锁屏一起重组。 */
+@Composable
+private fun LockScreenHeader(modifier: Modifier = Modifier) {
+    var now by remember { mutableStateOf(LocalDateTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val millisToNextMinute = 60_000L - (System.currentTimeMillis() % 60_000L)
+            delay(millisToNextMinute + 32L)
+            now = LocalDateTime.now()
+        }
+    }
+
+    val timeText = remember(now.hour, now.minute) { now.format(LOCK_SCREEN_TIME_FORMATTER) }
+    val dateHeaderText = remember(now.year, now.monthValue, now.dayOfMonth) {
+        formatLockScreenDateHeader(now)
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            text = timeText,
+            color = Color.White,
+            fontSize = 21.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            style = TextStyle(
+                fontFeatureSettings = "tnum",
+                shadow = CLOCK_TEXT_SHADOW,
+            ),
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = dateHeaderText,
+            color = Color.White.copy(alpha = 0.96f),
+            fontSize = 18.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            style = TextStyle(shadow = CLOCK_TEXT_SHADOW),
+        )
+    }
+}
+
+/** Apple Music Liquid Glass control card matching iOS lock screen layout. */
+@Composable
+private fun LockScreenControlCard(
+    player: Player,
+    metadata: MediaMetadata?,
+    isPlaying: Boolean,
+    backdrop: Backdrop,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawBackdrop(
+                backdrop = backdrop,
+                shape = { CARD_SHAPE },
+                effects = {
+                    blur(26.dp.toPx())
+                    lens(
+                        refractionHeight = 14.dp.toPx(),
+                        refractionAmount = 22.dp.toPx(),
+                        depthEffect = true,
+                    )
+                },
+                highlight = null,
+                shadow = null,
+                onDrawSurface = {
+                    drawRect(Color.White.copy(alpha = 0.16f))
+                    drawRect(Color.Black.copy(alpha = 0.10f))
+                },
+            )
+            .border(0.8.dp, GLASS_RIM_BRUSH, CARD_SHAPE)
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = metadata?.title.orEmpty(),
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    lineHeight = 22.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = metadata?.artists?.joinToString(" / ") { it.name }.orEmpty(),
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 15.sp,
+                    lineHeight = 19.sp,
+                    fontWeight = FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            LockScreenWaveform(
+                isPlaying = isPlaying,
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        LockScreenProgressRow(player = player)
+
+        Spacer(Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            LockScreenButton("backward.fill", iconSize = 28.dp, touchSize = 48.dp) {
+                player.seekToPrevious()
+            }
+            LockScreenButton(
+                systemName = if (isPlaying) "pause.fill" else "play.fill",
+                iconSize = 36.dp,
+                touchSize = 54.dp,
+            ) {
+                player.togglePlayPause()
+            }
+            LockScreenButton("forward.fill", iconSize = 28.dp, touchSize = 48.dp) {
+                player.seekToNext()
+            }
+        }
+    }
+}
+
+/**
+ * 进度条。进度状态留在这一层：每 500ms 只重组这块，不再带着整块玻璃卡片重绘。
+ */
+@Composable
+private fun LockScreenProgressRow(player: Player) {
+    var positionMs by remember { mutableLongStateOf(player.currentPosition) }
+    var isPlaying by remember { mutableStateOf(player.isPlaying) }
+    var scrubFraction by remember { mutableStateOf<Float?>(null) }
+
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+
+    LaunchedEffect(player, isPlaying) {
+        while (true) {
+            positionMs = player.currentPosition
+            delay(if (isPlaying) 500 else 1_000)
+        }
+    }
+
+    val durationMs = player.duration.coerceAtLeast(1L)
+    val fraction = scrubFraction ?: (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+    val elapsedMs = (fraction * durationMs).toLong()
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = formatTime(elapsedMs),
+            color = Color.White.copy(alpha = 0.76f),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+        )
+        LockScreenProgressBar(
+            fraction = fraction,
+            onScrub = { scrubFraction = it },
+            onScrubFinished = { target ->
+                player.seekTo((target * durationMs).toLong())
+                scrubFraction = null
+            },
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 10.dp),
+        )
+        Text(
+            text = "-" + formatTime((durationMs - elapsedMs).coerceAtLeast(0L)),
+            color = Color.White.copy(alpha = 0.76f),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+        )
+    }
+}
+
 @Composable
 private fun LockScreenProgressBar(
     fraction: Float,
@@ -527,7 +647,7 @@ private fun LockScreenProgressBar(
     onScrubFinished: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var dragFraction by remember { mutableStateOf(fraction) }
+    var dragFraction by remember { mutableFloatStateOf(fraction) }
     Box(
         modifier = modifier
             .height(24.dp)
@@ -579,43 +699,41 @@ private fun LockScreenWaveform(
     isPlaying: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val phase = if (isPlaying) {
-        val transition = rememberInfiniteTransition(label = "lockscreen-waveform")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 900, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "waveform-phase",
-        ).value
-    } else {
-        0.35f
-    }
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val baseHeights = remember { listOf(5f, 10f, 14f, 11f, 6f, 4f) }
-        baseHeights.forEachIndexed { index, base ->
+    // 相位只在绘制阶段读取：动画每帧只重画 6 根柱子，不再重组 6 条 Modifier 链、也不触发布局。
+    val transition = if (isPlaying) rememberInfiniteTransition(label = "lockscreen-waveform") else null
+    val phase = transition?.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "waveform-phase",
+    )
+    val barColor = Color.White.copy(alpha = 0.68f)
+    Canvas(modifier = modifier.size(width = 22.dp, height = 16.dp)) {
+        val barWidth = 2.dp.toPx()
+        val gap = 2.dp.toPx()
+        val progress = phase?.value ?: 0.35f
+        VALID_WAVEFORM_HEIGHTS.forEachIndexed { index, base ->
             val factor = if (isPlaying) {
-                val wave = if (index % 2 == 0) phase else (1f - phase)
+                val wave = if (index % 2 == 0) progress else 1f - progress
                 0.55f + 0.55f * wave
             } else {
                 0.65f
             }
-            Box(
-                modifier = Modifier
-                    .width(2.dp)
-                    .height((base * factor).coerceIn(3f, 16f).dp)
-                    .clip(Capsule())
-                    .background(Color.White.copy(alpha = 0.68f)),
+            val barHeight = (base * factor).coerceIn(3f, 16f).dp.toPx()
+            drawRoundRect(
+                color = barColor,
+                topLeft = Offset(index * (barWidth + gap), (size.height - barHeight) / 2f),
+                size = Size(barWidth, barHeight),
+                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),
             )
         }
     }
 }
+
+private val VALID_WAVEFORM_HEIGHTS = listOf(5f, 10f, 14f, 11f, 6f, 4f)
 
 @Composable
 private fun LockScreenCircleButton(
@@ -689,7 +807,8 @@ private fun LockScreenButton(
 
 private fun formatTime(ms: Long): String {
     val totalSeconds = (ms / 1000).coerceAtLeast(0)
-    return "%d:%02d".format(totalSeconds / 60, totalSeconds % 60)
+    val seconds = (totalSeconds % 60).toString().padStart(2, '0')
+    return "${totalSeconds / 60}:$seconds"
 }
 
 private val HEAVENLY_STEMS = charArrayOf('甲', '乙', '丙', '丁', '戊', '己', '庚', '辛', '壬', '癸')
@@ -704,14 +823,14 @@ private val LUNAR_DAY_NAMES = arrayOf(
     "廿一", "廿二", "廿三", "廿四", "廿五", "廿六", "廿七", "廿八", "廿九", "三十",
 )
 
-internal fun formatChineseWeekdayShort(dayOfWeek: DayOfWeek): String = when (dayOfWeek) {
-    DayOfWeek.MONDAY -> "周一"
-    DayOfWeek.TUESDAY -> "周二"
-    DayOfWeek.WEDNESDAY -> "周三"
-    DayOfWeek.THURSDAY -> "周四"
-    DayOfWeek.FRIDAY -> "周五"
-    DayOfWeek.SATURDAY -> "周六"
-    DayOfWeek.SUNDAY -> "周日"
+internal fun formatChineseWeekdayShort(dayOfWeek: java.time.DayOfWeek): String = when (dayOfWeek) {
+    java.time.DayOfWeek.MONDAY -> "周一"
+    java.time.DayOfWeek.TUESDAY -> "周二"
+    java.time.DayOfWeek.WEDNESDAY -> "周三"
+    java.time.DayOfWeek.THURSDAY -> "周四"
+    java.time.DayOfWeek.FRIDAY -> "周五"
+    java.time.DayOfWeek.SATURDAY -> "周六"
+    java.time.DayOfWeek.SUNDAY -> "周日"
 }
 
 internal fun formatChineseLunarPart(
@@ -830,14 +949,8 @@ private fun launchSystemCamera(activity: ComponentActivity) {
     if (isLocked && keyguard != null) {
         val fallbackIntent = directIntent ?: Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        keyguard.requestDismissKeyguard(
-            activity,
-            object : KeyguardManager.KeyguardDismissCallback() {
-                override fun onDismissSucceeded() {
-                    runCatching { activity.startActivity(fallbackIntent) }
-                }
-            },
-        )
+        keyguard.requestDismissKeyguard(activity, null)
+        runCatching { activity.startActivity(fallbackIntent) }
         return
     }
 

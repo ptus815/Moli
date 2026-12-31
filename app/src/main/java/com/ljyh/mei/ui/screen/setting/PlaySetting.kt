@@ -52,6 +52,7 @@ import com.ljyh.mei.ui.component.MeiloXPopUpButton
 import com.ljyh.mei.ui.component.player.hasFloatingLyricsBackgroundPermission
 import com.ljyh.mei.ui.component.player.isXiaomiFloatingLyricsPermissionRequired
 import com.ljyh.mei.ui.component.player.openFloatingLyricsPermissionSettings
+import com.ljyh.mei.ui.screen.lockscreen.LockScreenPermissions
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioSegmentedControl
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
@@ -83,6 +84,18 @@ fun PlaySetting() {
     val (musicQuality, onMusicQualityChange) = rememberEnumPreference(MusicQualityKey, MusicQuality.EXHIGH)
     val (loopPlayback, onLoopPlaybackChange) = rememberPreference(LoopPlaybackKey, true)
     val (musicLockScreen, onMusicLockScreenChange) = rememberPreference(MusicLockScreenEnabledKey, true)
+    var showLockScreenPermission by remember { mutableStateOf(false) }
+    var lockScreenPermissionPending by remember { mutableStateOf(false) }
+    // 从后台拉起锁屏需要「显示在其他应用上层」或「全屏通知」，缺了就等于开关无效。
+    // 这里直接把用户送到对应设置页，而不是让他自己去应用详情里翻。
+    val onMusicLockScreenToggle: (Boolean) -> Unit = { enabled ->
+        if (enabled && !LockScreenPermissions.canShowFromBackground(context)) {
+            showLockScreenPermission = true
+            onMusicLockScreenChange(false)
+        } else {
+            onMusicLockScreenChange(enabled)
+        }
+    }
     val (allowConcurrentPlayback, onAllowConcurrentPlaybackChange) = rememberPreference(AllowConcurrentPlaybackKey, false)
     val (cloudShuffle, onCloudShuffleChange) = rememberPreference(CloudShuffleEnabledKey, true)
     val (previousPlayback, onPreviousPlaybackChange) = rememberPreference(PreviousPlaybackKey, true)
@@ -121,6 +134,10 @@ fun PlaySetting() {
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         floatingLyricsBackgroundAllowed = hasFloatingLyricsBackgroundPermission(context)
+        if (lockScreenPermissionPending) {
+            lockScreenPermissionPending = false
+            if (LockScreenPermissions.canShowFromBackground(context)) onMusicLockScreenChange(true)
+        }
     }
 
     MeiloXPinnedListPage(
@@ -138,7 +155,7 @@ fun PlaySetting() {
                 )
                 SettingsToggleRow(stringResource(R.string.loop_playback), "arrow.trianglehead.2.clockwise.rotate.90", loopPlayback, onLoopPlaybackChange)
                 SettingsToggleRow(
-                    stringResource(R.string.music_lock_screen), "lock.fill", musicLockScreen, onMusicLockScreenChange,
+                    stringResource(R.string.music_lock_screen), "lock.fill", musicLockScreen, onMusicLockScreenToggle,
                     description = stringResource(R.string.music_lock_screen_description),
                 )
                 SettingsToggleRow(
@@ -305,6 +322,27 @@ fun PlaySetting() {
                 onClick = {
                     showFloatingLyricsPermission = false
                     openFloatingLyricsPermissionSettings(context)
+                },
+            ),
+        ),
+    )
+    GlasmioAlertDialog(
+        visible = showLockScreenPermission,
+        onDismissRequest = { showLockScreenPermission = false },
+        title = stringResource(R.string.music_lock_screen_permission_title),
+        message = stringResource(R.string.music_lock_screen_permission_message),
+        buttons = listOf(
+            GlasmioAlertButtonSpec(
+                label = stringResource(R.string.notification_floating_lyrics_permission_later),
+                role = GlasmioAlertButtonRole.Cancel,
+                onClick = { showLockScreenPermission = false },
+            ),
+            GlasmioAlertButtonSpec(
+                label = stringResource(R.string.music_lock_screen_permission_grant),
+                onClick = {
+                    showLockScreenPermission = false
+                    lockScreenPermissionPending = true
+                    LockScreenPermissions.openSettings(context)
                 },
             ),
         ),

@@ -408,6 +408,9 @@
     <string name="loop_playback">Loop Playback</string>
     <string name="music_lock_screen">Music Lock Screen</string>
     <string name="music_lock_screen_description">Show the Moli lock screen while music is playing</string>
+    <string name="music_lock_screen_permission_title">Allow the lock screen</string>
+    <string name="music_lock_screen_permission_message">To pop the lock screen up from the background, Android needs either Display over other apps or Full-screen notifications. Without it the lock screen only shows when you open the app yourself. On ColorOS / HyperOS also allow Lock screen display and Background pop-ups in App info.</string>
+    <string name="music_lock_screen_permission_grant">Open settings</string>
     <string name="allow_concurrent_playback">Allow Playback with Other Apps</string>
     <string name="skip_unavailable">Skip Unavailable Tracks</string>
     <string name="previous_behavior">Previous Button Restarts After 3 Seconds</string>
