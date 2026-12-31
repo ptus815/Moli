@@ -719,7 +719,9 @@ class MainActivity : ComponentActivity() {
                 enabled = navigationScrollAllowed.value && !active && !keepBottomBarExpanded &&
                     scrollSheetAllowsNavigation,
             )
-            val navigationBarExpanded = keepBottomBarExpanded || !navigationScroll.compactTarget
+            val navigationBarExpanded = remember(navigationScroll, keepBottomBarExpanded) {
+                derivedStateOf { keepBottomBarExpanded || !navigationScroll.compactTarget }
+            }
             LaunchedEffect(keepBottomBarExpanded) {
                 if (keepBottomBarExpanded) navigationScroll.expand()
             }
@@ -830,15 +832,24 @@ class MainActivity : ComponentActivity() {
                         else windowsInsets.only(WindowInsetsSides.Vertical)
                     }
                     val bottomSystemInsets = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
-                    val currentEntry = navController.currentEntry
-                    val currentRoute = currentEntry?.route
+                    // 导航状态统一用 derivedStateOf 读取并只在结果真的变化时才失效，
+                    // 否则每次切 tab / 跳页都会把下面这块很大的组合作用域整体重跑一遍，点按就掉帧。
+                    val currentEntry = remember(navController) { derivedStateOf { navController.currentEntry } }
+                    val shouldAllowNavigationBar by remember(navController) {
+                        derivedStateOf { allowsBottomNavigation(navController.currentRoute) }
+                    }
                     var songComments by remember(navController) { mutableStateOf<Pair<MeiRoute, TrackRef>?>(null) }
                     val openSongComments: (TrackRef) -> Unit = remember(navController) {
                         { track -> navController.currentEntry?.let { songComments = it to track } }
                     }
-                    val handlesKeyboardInsets = active || currentRoute == Screen.Search.route ||
-                        currentRoute?.startsWith("${Screen.PrivateConversation.route}/") == true ||
-                        currentRoute?.startsWith("${Screen.Comment.route}/") == true
+                    val handlesKeyboardInsets by remember(navController) {
+                        derivedStateOf {
+                            val route = navController.currentRoute
+                            route == Screen.Search.route ||
+                                route?.startsWith("${Screen.PrivateConversation.route}/") == true ||
+                                route?.startsWith("${Screen.Comment.route}/") == true
+                        }
+                    }
                     DisposableEffect(handlesKeyboardInsets) {
                         val previousMode = window.attributes.softInputMode
                         if (handlesKeyboardInsets) {
@@ -929,7 +940,6 @@ class MainActivity : ComponentActivity() {
 
 
                     val currentNavigationItems = rememberUpdatedState(navigationItems)
-                    val shouldAllowNavigationBar = allowsBottomNavigation(currentRoute)
                     val showsBottomNavigation = shouldAllowNavigationBar && !topBarMode &&
                         selectionToolbar.content.value == null
                     SideEffect { navigationScrollAllowed.value = showsBottomNavigation }
@@ -940,7 +950,7 @@ class MainActivity : ComponentActivity() {
                     // MiniNav compact while it fades out. The expanded preference overrides
                     // scrolling without changing which routes can display the navigation bar.
                     val shouldCompactMiniPlayer =
-                        !topBarMode && shouldAllowNavigationBar && !navigationBarExpanded
+                        !topBarMode && shouldAllowNavigationBar && !navigationBarExpanded.value
 
 
 
@@ -1109,7 +1119,11 @@ class MainActivity : ComponentActivity() {
                             Screen.Search.route, WindowInsets(0, 0, 0, 0), pageBottomInset,
                         ).asPaddingValues(density)
                     }
-                    val pageDarkAppearance = currentEntry?.let { pageAppearanceOverrides[it.contentKey]?.second }
+                    val pageDarkAppearance by remember(navController) {
+                        derivedStateOf {
+                            navController.currentEntry?.let { pageAppearanceOverrides[it.contentKey]?.second }
+                        }
+                    }
                     val statusBarDark = isPlayerPage || (pageDarkAppearance ?: effectiveDark)
                     val windowConfiguration = LocalConfiguration.current
                     // Configure window layout only when its configuration or theme changes.
@@ -1349,13 +1363,21 @@ class MainActivity : ComponentActivity() {
                     val pageCacheActive = remember(playerBottomSheetState) {
                         derivedStateOf { playerBottomSheetState.isTransitioning }
                     }
-                    val selectedNavigationItem = if (navController.selectedTab == Screen.Search.route) Index.Search
-                        else navigationItems.firstOrNull { it.route == navController.selectedTab } ?: Index.Home
+                    val selectedNavigationItem = remember(navController, navigationItems) {
+                        derivedStateOf {
+                            if (navController.selectedTab == Screen.Search.route) Index.Search
+                            else navigationItems.firstOrNull { it.route == navController.selectedTab } ?: Index.Home
+                        }
+                    }
                     val sidebarLibraryPages = remember(podcastsEnabled) {
                         LibraryPage.entries.filter { it != LibraryPage.Artists && (it != LibraryPage.Podcasts || podcastsEnabled) }
                     }
-                    val selectedLibraryPage = sidebarLibraryPages.firstOrNull {
-                        currentRoute == "${Screen.LibraryCategory.route}/${it.name}"
+                    val selectedLibraryPage by remember(navController, sidebarLibraryPages) {
+                        derivedStateOf {
+                            sidebarLibraryPages.firstOrNull {
+                                navController.currentRoute == "${Screen.LibraryCategory.route}/${it.name}"
+                            }
+                        }
                     }
                     val landscapeTopSearchOverlay = topBarMode && searchToolbarVisible
                     val alternateVersionPicker = rememberTrackAlternateVersionPicker(sourceRouter.registry, sourcePreferences, database)
@@ -1493,7 +1515,7 @@ class MainActivity : ComponentActivity() {
                                             GlasmioSidebarRow(
                                                 title = stringResource(item.labelRes),
                                                 symbol = item.symbol,
-                                                selected = selectedLibraryPage == null && !active && item == selectedNavigationItem,
+                                                selected = selectedLibraryPage == null && !active && item == selectedNavigationItem.value,
                                                 onClick = { selectNavigationItem(item) },
                                             )
                                         }
@@ -1785,7 +1807,7 @@ class MainActivity : ComponentActivity() {
                                                 ) {
                                                     GlasmioTabBar(
                                                         items = navigationTabs,
-                                                        selectedKey = selectedNavigationItem,
+                                                        selectedKey = selectedNavigationItem.value,
                                                         searchKey = Index.Search,
                                                         searchLabel = stringResource(R.string.app_tab_search),
                                                         onSelected = selectNavigationItem,
@@ -1862,7 +1884,7 @@ class MainActivity : ComponentActivity() {
                                             navigationEventState = navigationEventState,
                                             // The scene-state overload needs this callback for in-content swipe back.
                                             onBack = onNavDisplayBack,
-                                            swipeBackEnabled = (!active || currentEntry?.isTabRoot == false) && !playerContentVisible,
+                                            swipeBackEnabled = (!active || currentEntry.value?.isTabRoot == false) && !playerContentVisible,
                                             retainedTabKeys = retainedTabKeys,
                                             modifier = Modifier.fillMaxSize(),
                                             transitionSpec = navTransitionSpec,
@@ -1974,7 +1996,7 @@ class MainActivity : ComponentActivity() {
                                     compactProgress = compactNavigationProgress,
                                     hint = navigationHint,
                                     items = navigationTabs,
-                                    selectedKey = selectedNavigationItem,
+                                    selectedKey = selectedNavigationItem.value,
                                     onExpand = navigationScroll::expand,
                                     onSelected = selectNavigationItem,
                                     onSearchClick = openSearchTabFocused,
@@ -2027,7 +2049,7 @@ class MainActivity : ComponentActivity() {
                                 key(request) {
                                     SongCommentSheet(
                                         track = track,
-                                        visible = currentEntry == presenter,
+                                        visible = currentEntry.value == presenter,
                                         onDismiss = { songComments = null },
                                         onSignIn = {
                                             if (playerBottomSheetState.isContentVisible) playerBottomSheetState.collapseSoft()

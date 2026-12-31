@@ -4,10 +4,10 @@ import android.content.Context
 import androidx.annotation.WorkerThread
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -167,7 +167,7 @@ fun <T> rememberPreference(
         shared
             .map { it?.get(key) ?: defaultValue }
             .distinctUntilChanged()
-    }.collectAsState(initial = initial)
+    }.collectAsStateWithLifecycle(initialValue = initial)
 
     return remember(state, key, coroutineScope) {
         object : MutableState<T> {
@@ -204,7 +204,7 @@ inline fun <reified T : Enum<T>> rememberEnumPreference(
         shared
             .map { it?.get(key).toEnum(defaultValue = defaultValue) }
             .distinctUntilChanged()
-    }.collectAsState(initial = initial)
+    }.collectAsStateWithLifecycle(initialValue = initial)
 
     return remember(state, key, coroutineScope) {
         object : MutableState<T> {
