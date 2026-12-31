@@ -15,7 +15,6 @@ import kotlinx.coroutines.CancellationException
 import com.ljyh.mei.di.AppDatabase
 import com.ljyh.mei.utils.DownloadManager
 import com.ljyh.mei.utils.dataStore
-import com.ljyh.mei.utils.get
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -65,13 +64,14 @@ class AutomaticCacheController @Inject constructor(
         val songId = mediaItem.mediaId.takeIf(String::isNotBlank) ?: return
         database.downloadDao().recordPlayback(songId)
         val count = database.downloadDao().playbackCount(songId) ?: return
-        if (context.dataStore[AutoCacheEnabledKey] != true) return
-        val threshold = (context.dataStore[AutoCachePlaybackThresholdKey] ?: 5)
+        val preferences = context.dataStore.data.first()
+        if (preferences[AutoCacheEnabledKey] != true) return
+        val threshold = (preferences[AutoCachePlaybackThresholdKey] ?: 5)
             .takeIf { it in setOf(3, 5, 10, 20) } ?: 5
         if (count < threshold || hasLocalCopy(songId) || isActive(songId)) return
 
         val quality = runCatching {
-            DownloadQuality.valueOf(context.dataStore[AutoCacheQualityKey] ?: DownloadQuality.EXHIGH.name)
+            DownloadQuality.valueOf(preferences[AutoCacheQualityKey] ?: DownloadQuality.EXHIGH.name)
         }.getOrDefault(DownloadQuality.EXHIGH)
         val metadata = mediaItem.mediaMetadata
         val trackRef = mediaItem.metadata?.trackRef ?: TrackRefCodec.decode(songId) ?: return
@@ -111,7 +111,7 @@ class AutomaticCacheController @Inject constructor(
             ),
             playlistName = context.getString(R.string.automatic_cache),
             playlistId = "automatic_$songId",
-            downloadPath = context.dataStore[DownloadPathKey] ?: DownloadManager.getDefaultDownloadPath(),
+            downloadPath = preferences[DownloadPathKey] ?: DownloadManager.getDefaultDownloadPath(),
         )
     }
 

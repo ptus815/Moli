@@ -23,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
@@ -36,13 +37,14 @@ import io.github.neoruaa.glasmio.scaffold.glasmioHorizontalEdgeToEdge
 
 @Composable
 internal fun AlbumRow(albums: List<String>, songs: List<Song>, onAlbumClick: (String) -> Unit = {}) {
+    val songsByAlbum = remember(albums, songs) { songs.groupBy { it.album } }
     LazyRow(
         modifier = Modifier.fillMaxWidth().glasmioHorizontalEdgeToEdge().swipeBackExcluded(),
         contentPadding = glasmioHorizontalContentPadding(PaddingValues(horizontal = 16.dp)),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        items(albums) { album ->
-            val albumSongs = songs.filter { it.album == album }
+        items(albums, key = { it }) { album ->
+            val albumSongs = songsByAlbum[album].orEmpty()
             val cover = albumSongs.firstOrNull { it.cover.isNotEmpty() }?.cover
             AlbumCard(album, "${albumSongs.size} 首", cover, onClick = { onAlbumClick(album) })
         }

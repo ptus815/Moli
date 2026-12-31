@@ -339,11 +339,6 @@ class MusicService : MediaLibraryService(),
                 )
             }.isSuccess
         if (!launched) showLockScreenNotification()
-        // 稍后核对界面是否真的到了前台：被厂商拦下时，设置页要能明确告诉用户差哪两项。
-        scope.launch {
-            delay(1_500)
-            LockScreenPermissions.lastLaunchFailed = !LockScreenActivity.isVisible
-        }
     }
 
     private fun showLockScreenNotification() {
@@ -1761,19 +1756,25 @@ class MusicService : MediaLibraryService(),
 
     /** Shares the same mode cycle between the player UI and system media controls. */
     fun switchPlayMode() {
-        val loopMode = if (dataStore[LoopPlaybackKey] ?: true) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
-        when {
-            player.shuffleModeEnabled || queueManager.shuffleModeIntent.value -> {
-                setShuffleModeEnabled(false)
-                player.repeatMode = Player.REPEAT_MODE_ONE
+        scope.launch {
+            val loopMode = if (dataStore.data.firstOrNull()?.get(LoopPlaybackKey) ?: true) {
+                Player.REPEAT_MODE_ALL
+            } else {
+                Player.REPEAT_MODE_OFF
             }
-            player.repeatMode == Player.REPEAT_MODE_ONE -> {
-                setShuffleModeEnabled(false)
-                player.repeatMode = loopMode
-            }
-            else -> {
-                setShuffleModeEnabled(true)
-                player.repeatMode = loopMode
+            when {
+                player.shuffleModeEnabled || queueManager.shuffleModeIntent.value -> {
+                    setShuffleModeEnabled(false)
+                    player.repeatMode = Player.REPEAT_MODE_ONE
+                }
+                player.repeatMode == Player.REPEAT_MODE_ONE -> {
+                    setShuffleModeEnabled(false)
+                    player.repeatMode = loopMode
+                }
+                else -> {
+                    setShuffleModeEnabled(true)
+                    player.repeatMode = loopMode
+                }
             }
         }
     }

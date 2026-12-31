@@ -21,6 +21,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,15 +37,23 @@ fun isSoloArtist(artistList: List<String>): Boolean = artistList.size == 1
 
 @Composable
 internal fun ArtistRow(artists: List<String>, songs: List<Song>, onArtistClick: (String) -> Unit = {}) {
+    val songsByArtist = remember(artists, songs) {
+        val wanted = artists.toHashSet()
+        buildMap<String, MutableList<Song>> {
+            for (song in songs) {
+                for (artist in song.artist) {
+                    if (artist in wanted) getOrPut(artist) { mutableListOf() }.add(song)
+                }
+            }
+        }
+    }
     LazyRow(
         modifier = Modifier.fillMaxWidth().glasmioHorizontalEdgeToEdge().swipeBackExcluded(),
         contentPadding = glasmioHorizontalContentPadding(PaddingValues(horizontal = 16.dp)),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        items(artists) { artist ->
-            val artistSongs = songs.filter { song ->
-                artist in song.artist
-            }
+        items(artists, key = { it }) { artist ->
+            val artistSongs = songsByArtist[artist].orEmpty()
             val cover = artistSongs
                 .firstOrNull { isSoloArtist(it.artist) && it.cover.isNotEmpty() }
                 ?.cover

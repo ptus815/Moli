@@ -58,7 +58,6 @@ import io.github.neoruaa.glasmio.ui.GlasmioSegmentedControl
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import io.github.neoruaa.glasmio.ui.GlasmioSlider
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
-import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonLayout
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
 import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
 import com.ljyh.mei.ui.navigation.MeiloXPinnedListPage
@@ -86,21 +85,10 @@ fun PlaySetting() {
     val (loopPlayback, onLoopPlaybackChange) = rememberPreference(LoopPlaybackKey, true)
     // 默认关闭：锁屏接管是主动选择的行为，不该在用户不知情时自己弹出来。
     val (musicLockScreen, onMusicLockScreenChange) = rememberPreference(MusicLockScreenEnabledKey, false)
-    var showLockScreenPermission by remember { mutableStateOf(false) }
-    var lockScreenPermissionPending by remember { mutableStateOf(false) }
-    var lockScreenLaunchFailed by remember { mutableStateOf(LockScreenPermissions.lastLaunchFailed) }
-    val lockScreenOverlayGranted = LockScreenPermissions.hasOverlayPermission(context)
-    val lockScreenFullScreenGranted = LockScreenPermissions.hasFullScreenIntentPermission(context)
-    val lockScreenCanShow = lockScreenOverlayGranted || lockScreenFullScreenGranted
-    // 厂商 ROM 上只开「显示悬浮窗」不够：还要「锁屏显示」「后台弹出界面」，而这两项读不到状态，
-    // 应用也不能替用户打开。所以在这类系统上，每次打开开关都要由用户看着清单确认一次。
+    // 打开开关后直接跳到系统「其他权限」页，由用户自己开启「显示悬浮窗」和「锁屏显示」。
     val onMusicLockScreenToggle: (Boolean) -> Unit = { enabled ->
-        if (enabled && (!lockScreenCanShow || LockScreenPermissions.needsVendorConfirmation)) {
-            showLockScreenPermission = true
-            onMusicLockScreenChange(false)
-        } else {
-            onMusicLockScreenChange(enabled)
-        }
+        onMusicLockScreenChange(enabled)
+        if (enabled) LockScreenPermissions.openSettings(context)
     }
     val (allowConcurrentPlayback, onAllowConcurrentPlaybackChange) = rememberPreference(AllowConcurrentPlaybackKey, false)
     val (cloudShuffle, onCloudShuffleChange) = rememberPreference(CloudShuffleEnabledKey, true)
@@ -140,18 +128,6 @@ fun PlaySetting() {
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         floatingLyricsBackgroundAllowed = hasFloatingLyricsBackgroundPermission(context)
-        lockScreenLaunchFailed = LockScreenPermissions.lastLaunchFailed
-        if (lockScreenPermissionPending) {
-            lockScreenPermissionPending = false
-            // 原生系统没有厂商开关，检测到通路就自动接上；厂商 ROM 回来再确认一次那三项。
-            if (!LockScreenPermissions.needsVendorConfirmation &&
-                LockScreenPermissions.canShowFromBackground(context)
-            ) {
-                onMusicLockScreenChange(true)
-            } else {
-                showLockScreenPermission = true
-            }
-        }
     }
 
     MeiloXPinnedListPage(
@@ -170,11 +146,7 @@ fun PlaySetting() {
                 SettingsToggleRow(stringResource(R.string.loop_playback), "arrow.trianglehead.2.clockwise.rotate.90", loopPlayback, onLoopPlaybackChange)
                 SettingsToggleRow(
                     stringResource(R.string.music_lock_screen), "lock.fill", musicLockScreen, onMusicLockScreenToggle,
-                    description = if (lockScreenLaunchFailed) {
-                        stringResource(R.string.music_lock_screen_launch_failed)
-                    } else {
-                        stringResource(R.string.music_lock_screen_description)
-                    },
+                    description = stringResource(R.string.music_lock_screen_description),
                 )
                 SettingsToggleRow(
                     stringResource(R.string.allow_concurrent_playback), "waveform",
@@ -341,72 +313,6 @@ fun PlaySetting() {
                     showFloatingLyricsPermission = false
                     openFloatingLyricsPermissionSettings(context)
                 },
-            ),
-        ),
-    )
-    GlasmioAlertDialog(
-        visible = showLockScreenPermission,
-        onDismissRequest = { showLockScreenPermission = false },
-        title = stringResource(R.string.music_lock_screen_permission_title),
-        message = listOfNotNull(
-            stringResource(
-                if (LockScreenPermissions.needsVendorConfirmation) R.string.music_lock_screen_permission_message_vendor
-                else R.string.music_lock_screen_permission_message_stock,
-            ),
-            "· ${stringResource(R.string.music_lock_screen_permission_item_overlay)}：" +
-                stringResource(
-                    if (lockScreenOverlayGranted) R.string.music_lock_screen_permission_on
-                    else R.string.music_lock_screen_permission_off,
-                ),
-            if (LockScreenPermissions.needsVendorConfirmation) {
-                "· ${stringResource(R.string.music_lock_screen_permission_item_background_popup)}：" +
-                    stringResource(R.string.music_lock_screen_permission_check)
-            } else {
-                null
-            },
-            if (LockScreenPermissions.needsVendorConfirmation) {
-                "· ${stringResource(R.string.music_lock_screen_permission_item_lock_display)}：" +
-                    stringResource(R.string.music_lock_screen_permission_check)
-            } else {
-                null
-            },
-            if (LockScreenPermissions.needsVendorConfirmation) {
-                null
-            } else {
-                "· ${stringResource(R.string.music_lock_screen_permission_item_full_screen_intent)}：" +
-                    stringResource(
-                        if (lockScreenFullScreenGranted) R.string.music_lock_screen_permission_on
-                        else R.string.music_lock_screen_permission_off,
-                    )
-            },
-        ).joinToString("\n"),
-        buttonLayout = GlasmioAlertButtonLayout.Stacked,
-        buttons = listOfNotNull(
-            GlasmioAlertButtonSpec(
-                label = stringResource(R.string.music_lock_screen_permission_grant),
-                onClick = {
-                    showLockScreenPermission = false
-                    lockScreenPermissionPending = true
-                    LockScreenPermissions.openSettings(context)
-                },
-            ),
-            // 悬浮窗 / 全屏通知这条通路必须先通；厂商 ROM 上另外两项由用户在这颗按钮上确认。
-            if (lockScreenCanShow) {
-                GlasmioAlertButtonSpec(
-                    label = stringResource(R.string.music_lock_screen_permission_already),
-                    onClick = {
-                        showLockScreenPermission = false
-                        LockScreenPermissions.lastLaunchFailed = false
-                        onMusicLockScreenChange(true)
-                    },
-                )
-            } else {
-                null
-            },
-            GlasmioAlertButtonSpec(
-                label = stringResource(R.string.notification_floating_lyrics_permission_later),
-                role = GlasmioAlertButtonRole.Cancel,
-                onClick = { showLockScreenPermission = false },
             ),
         ),
     )

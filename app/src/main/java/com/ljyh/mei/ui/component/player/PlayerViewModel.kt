@@ -525,7 +525,7 @@ class PlayerViewModel @Inject constructor(
         if (metadata.isLocal) return
         viewModelScope.launch {
             val quality = requestedQuality ?: try {
-                val saved = AppContext.instance.dataStore[DownloadQualityKey]
+                val saved = AppContext.instance.dataStore.data.first()[DownloadQualityKey]
                 if (saved != null) com.ljyh.mei.constants.DownloadQuality.valueOf(saved).toMusicQuality()
                 else MusicQuality.EXHIGH
             } catch (_: Exception) {
@@ -538,7 +538,7 @@ class PlayerViewModel @Inject constructor(
                     android.widget.Toast.makeText(context, "此音源不允许下载", android.widget.Toast.LENGTH_SHORT).show()
                     return@launch
                 }
-                val downloadPath = AppContext.instance.dataStore[DownloadPathKey]
+                val downloadPath = AppContext.instance.dataStore.data.first()[DownloadPathKey]
                     ?: com.ljyh.mei.utils.DownloadManager.getDefaultDownloadPath()
                 val queued = com.ljyh.mei.utils.DownloadManager.enqueue(
                     context = context,

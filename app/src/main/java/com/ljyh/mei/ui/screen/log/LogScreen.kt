@@ -65,7 +65,7 @@ fun LogScreen(
             ) { SfIcon("trash", null) })
         },
     ) {
-            items(fileList) { file ->
+            items(fileList, key = { it.absolutePath }) { file ->
                 LogFileItem(
                     file = file,
                     crashColor = crashColor,

@@ -1,6 +1,7 @@
 package com.ljyh.mei.utils
 
 import android.content.Context
+import androidx.annotation.WorkerThread
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
@@ -128,11 +129,13 @@ internal object MeshAnimationModeMigration : DataMigration<Preferences> {
     override suspend fun cleanUp() = Unit
 }
 
+@WorkerThread
 operator fun <T> DataStore<Preferences>.get(key: Preferences.Key<T>): T? =
     runBlocking(Dispatchers.IO) {
         data.first()[key]
     }
 
+@WorkerThread
 fun <T> DataStore<Preferences>.get(key: Preferences.Key<T>, defaultValue: T): T =
     runBlocking(Dispatchers.IO) {
         data.first()[key] ?: defaultValue
