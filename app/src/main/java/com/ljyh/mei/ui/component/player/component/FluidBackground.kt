@@ -358,7 +358,7 @@ private fun rememberPowerRenderState(): PowerRenderState {
         ContextCompat.registerReceiver(
             context,
             powerSaveReceiver,
-            IntentFilter(Intent.ACTION_POWER_SAVE_MODE_CHANGED),
+            IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         onDispose {
