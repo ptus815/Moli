@@ -40,13 +40,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.style.TextOverflow
 import com.ljyh.mei.ui.component.sheet.LocalPlayerSheet
 import com.ljyh.mei.ui.component.player.rememberPlayerSheetPresentation
 import androidx.compose.runtime.Composable
@@ -183,7 +178,6 @@ internal fun AppleMusicPlayer(
     // --- 从状态容器获取数据 ---
     val sharedArtwork = LocalPlayerArtwork.current
     val mediaMetadata by stateContainer.mediaMetadata
-    val queueTitle by stateContainer.playerConnection.queueTitle.collectAsState()
     val isPlaying by stateContainer.isPlaying
     val playbackState by stateContainer.playbackState
     val lyricLine by remember { derivedStateOf { stateContainer.lyricLine } }
@@ -678,46 +672,16 @@ internal fun AppleMusicPlayer(
                             ),
                         ),
                 )
-                Column(
+                Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = with(density) { topSafeArea.toDp() } + 10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 44.dp, height = AppleMusicDimensions.handleHeight)
-                            .background(
-                                Color.White.copy(alpha = 0.44f),
-                                Capsule(),
-                            ),
-                    )
-                    val sourceCaption = queueTitle?.takeIf { it.isNotBlank() }
-                        ?: mediaMetadata?.album?.title?.takeIf { it.isNotBlank() }
-                    if (sourceCaption != null) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = "Playing from $sourceCaption",
-                            style = TextStyle(
-                                color = Color.White.copy(alpha = 0.78f),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                shadow = Shadow(
-                                    color = Color.Black.copy(alpha = 0.40f),
-                                    offset = Offset(0f, 1f),
-                                    blurRadius = 6f,
-                                ),
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .padding(horizontal = 48.dp)
-                                .graphicsLayer {
-                                    alpha = (1f - lyricAnimFraction.value * 2f).coerceIn(0f, 1f)
-                                },
-                        )
-                    }
-                }
+                        .padding(top = with(density) { topSafeArea.toDp() } + AppleMusicDimensions.handleTopInset)
+                        .size(width = 48.dp, height = AppleMusicDimensions.handleHeight)
+                        .background(
+                            Color.White.copy(alpha = 0.42f),
+                            Capsule(),
+                        ),
+                )
 
                 var progressTrackTopInRoot by remember(screenWidth, maxHeightPx) { mutableStateOf<Float?>(null) }
                 val lyricEntryTranslationY = {

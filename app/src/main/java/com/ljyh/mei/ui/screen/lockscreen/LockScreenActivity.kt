@@ -7,10 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.ServiceConnection
-import android.content.pm.PackageManager
-import android.graphics.Paint
-import android.graphics.Rect as AndroidRect
-import android.graphics.Typeface
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.icu.util.ChineseCalendar
@@ -18,13 +14,11 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.provider.MediaStore
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -57,7 +51,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -85,24 +78,17 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.graphics.asComposePath
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
@@ -112,7 +98,6 @@ import coil3.compose.AsyncImage
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.kyant.shapes.Capsule
 import androidx.compose.foundation.Image
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
 import com.ljyh.mei.MainActivity
 import com.ljyh.mei.R
@@ -1070,8 +1055,6 @@ private val CLOCK_TEXT_SHADOW = Shadow(
 )
 private val LOCK_SCREEN_FALLBACK_DATE_FORMATTER: DateTimeFormatter =
     DateTimeFormatter.ofPattern("MMM d, EEE · yyyy", Locale.ENGLISH)
-private val BITCHORD_ENGLISH_DATE_FORMATTER: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US)
 
 private val HEAVENLY_STEMS = charArrayOf('甲', '乙', '丙', '丁', '戊', '己', '庚', '辛', '壬', '癸')
 private val EARTHLY_BRANCHES = charArrayOf('子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥')
@@ -1084,16 +1067,6 @@ private val LUNAR_DAY_NAMES = arrayOf(
     "十一", "十二", "十三", "十四", "十五", "十六", "十七", "十八", "十九", "二十",
     "廿一", "廿二", "廿三", "廿四", "廿五", "廿六", "廿七", "廿八", "廿九", "三十",
 )
-
-internal fun formatBitChordLockScreenDate(
-    dateTime: LocalDateTime,
-    locale: Locale = Locale.getDefault(),
-): String = if (locale.language.equals("zh", ignoreCase = true)) {
-    val weekday = formatChineseWeekdayShort(dateTime.dayOfWeek)
-    "${dateTime.monthValue}月${dateTime.dayOfMonth}日$weekday"
-} else {
-    dateTime.format(BITCHORD_ENGLISH_DATE_FORMATTER.withLocale(locale))
-}
 
 internal fun formatChineseWeekdayShort(dayOfWeek: java.time.DayOfWeek): String = when (dayOfWeek) {
     java.time.DayOfWeek.MONDAY -> "周一"
@@ -1173,18 +1146,6 @@ private val LOCK_SCREEN_SCRIM_BRUSH = Brush.verticalGradient(
     0.24f to Color.Transparent,
     0.60f to Color.Transparent,
     1.00f to Color.Black.copy(alpha = 0.52f),
-)
-
-private val GLASS_CLOCK_FILL_BRUSH = Brush.verticalGradient(
-    0.00f to Color.White.copy(alpha = 0.36f),
-    0.48f to Color.White.copy(alpha = 0.20f),
-    1.00f to Color.White.copy(alpha = 0.30f),
-)
-
-private val GLASS_CLOCK_RIM_BRUSH = Brush.verticalGradient(
-    0.00f to Color.White.copy(alpha = 0.66f),
-    0.45f to Color.White.copy(alpha = 0.20f),
-    1.00f to Color.White.copy(alpha = 0.44f),
 )
 
 private val GLASS_RIM_BRUSH = Brush.verticalGradient(
