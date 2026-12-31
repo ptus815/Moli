@@ -173,12 +173,12 @@ class LockScreenActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // 贴在系统锁屏之上；不主动亮屏，避免兜里误触反复点亮屏幕。
         setShowWhenLocked(true)
-        setTurnScreenOn(false)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv() and 0)
+        setTurnScreenOn(true)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        isVisible = true
         // 清掉可能残留的锁屏通知。
-        NotificationManagerCompat.from(this).cancel(MusicService.LOCK_SCREEN_NOTIFICATION_ID)
+        NotificationManagerCompat.from(this).cancel(NOTIFICATION_ID)
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -205,7 +205,18 @@ class LockScreenActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        isVisible = true
+    }
+
+    override fun onStop() {
+        isVisible = false
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        isVisible = false
         super.onDestroy()
         runCatching { unregisterReceiver(unlockReceiver) }
         runCatching { unbindService(connection) }
@@ -243,6 +254,13 @@ class LockScreenActivity : ComponentActivity() {
     }
 
     companion object {
+        const val NOTIFICATION_ID = 0x4C4F434B
+
+        /** 供 [MusicService] 判断是否还需要再次拉起，避免重复启动同一块锁屏。 */
+        @Volatile
+        var isVisible: Boolean = false
+            private set
+
         fun launchIntent(context: Context): Intent =
             Intent(context, LockScreenActivity::class.java)
                 .addFlags(
@@ -266,9 +284,11 @@ private fun LockScreen(
     var playbackState by remember(player) { mutableIntStateOf(player.playbackState) }
     var showLyrics by remember { mutableStateOf(false) }
 
-    val isLiked by remember(musicService) {
-        musicService?.currentTrackLiked
-    }?.collectAsState() ?: remember { mutableStateOf(false) }
+    val isLiked by if (musicService != null) {
+        musicService.currentTrackLiked.collectAsState()
+    } else {
+        remember { mutableStateOf(false) }
+    }
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -413,7 +433,7 @@ private fun LockScreen(
                     .fillMaxWidth(),
                 contentAlignment = Alignment.Center,
             ) {
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = showLyrics && musicService != null,
                     enter = fadeIn(tween(240)),
                     exit = fadeOut(tween(200)),
