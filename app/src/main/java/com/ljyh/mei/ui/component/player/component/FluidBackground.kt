@@ -1,6 +1,11 @@
 package com.ljyh.mei.ui.component.player.component
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
+import android.os.PowerManager
 import androidx.annotation.RequiresApi
 import io.github.neoruaa.glasmio.glass.render.isRuntimeShaderSupported
 import android.graphics.Bitmap
@@ -17,9 +22,11 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
@@ -28,6 +35,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.core.content.ContextCompat
 import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
@@ -130,6 +138,14 @@ private fun MeshBackground(
     val latestAutoMix by rememberUpdatedState(autoMix)
     val (flowSpeed) = rememberPreference(MeshFlowSpeedKey, defaultValue = DefaultMeshFlowSpeed)
     val (renderScale) = rememberPreference(MeshRenderScaleKey, defaultValue = 0.5f)
+    val powerState = rememberPowerRenderState()
+    // 与 iOS 上游一致：省电或过热时自动降低背景分辨率，把 GPU 留给前台交互。
+    val effectiveRenderScale = when {
+        powerState.thermalStatus >= PowerManager.THERMAL_STATUS_CRITICAL -> minOf(renderScale, 0.25f)
+        powerState.powerSave || powerState.thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE ->
+            minOf(renderScale, 0.35f)
+        else -> renderScale
+    }
     val (animationMode) = rememberEnumPreference(MeshAnimationModeKey, MeshAnimationMode.FollowPlayback)
     val (sensitivity) = rememberPreference(MeshLowFreqVolumeKey, defaultValue = 0.1f)
     val (subdivision) = rememberPreference(MeshSubdivisionKey, defaultValue = 50)
@@ -158,6 +174,13 @@ private fun MeshBackground(
     val audioReactive = backgroundActive && expanded && isPlaying && !staticMode && sensitivity > 0f
     // Regular cover view clamps zoom intensity to 0.2 (<0.6% scale), so only lyrics view needs 60 Hz.
     val fastAudioFrames = audioReactive && behindLyrics
+    val meshFrameIntervalNanos = when {
+        powerState.thermalStatus >= PowerManager.THERMAL_STATUS_CRITICAL -> 66_666_667L
+        powerState.powerSave || powerState.thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE -> 50_000_000L
+        powerState.thermalStatus >= PowerManager.THERMAL_STATUS_MODERATE -> 41_666_667L
+        fastAudioFrames -> 16_666_667L
+        else -> 33_333_333L
+    }
     val zoomIntensity by rememberUpdatedState(if (behindLyrics) 1f else .2f)
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && hardwareAccelerated) {
@@ -259,12 +282,13 @@ private fun MeshBackground(
 
     LifecycleStartedEffect(
         renderer, backgroundActive, album, autoMixAlbum, staticMode, isPlaying, shouldAnimate, fastAudioFrames,
+        meshFrameIntervalNanos,
     ) {
         // Never include elapsed hidden/stopped time in flow or crossfade progression.
         renderer.resetFrameClock()
         if (!backgroundActive) return@LifecycleStartedEffect
         runMeshFrames(
-            intervalNanos = if (fastAudioFrames) 16_666_667L else 33_333_333L,
+            intervalNanos = meshFrameIntervalNanos,
             needsAnimation = { renderer.needsAnimation || (autoMixAlbum != null && isPlaying) },
         ) { now ->
             val animatedMesh = renderer.needsAnimation
@@ -299,7 +323,7 @@ private fun MeshBackground(
                 .drawBehind {
                     frameVersion.intValue
                     if (renderer.hasAlbum) {
-                        renderer.draw(this, meshLayer, renderScale)
+                        renderer.draw(this, meshLayer, effectiveRenderScale)
                     } else {
                         // Match the neutral cover after the texture processor's 0.75 brightness
                         // while its first shader is prepared, without exposing the page below.
@@ -311,6 +335,39 @@ private fun MeshBackground(
 }
 
 private class LoadedMeshAlbum(val album: MeshAlbum?)
+
+private data class PowerRenderState(val powerSave: Boolean, val thermalStatus: Int)
+
+@Composable
+private fun rememberPowerRenderState(): PowerRenderState {
+    val context = LocalContext.current
+    val powerManager = remember(context) { context.getSystemService(PowerManager::class.java) }
+    var powerSave by remember { mutableStateOf(powerManager?.isPowerSaveMode == true) }
+    var thermalStatus by remember {
+        mutableIntStateOf(powerManager?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE)
+    }
+    DisposableEffect(context, powerManager) {
+        if (powerManager == null) return@DisposableEffect onDispose {}
+        val thermalListener = PowerManager.OnThermalStatusChangedListener { thermalStatus = it }
+        val powerSaveReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                powerSave = powerManager.isPowerSaveMode
+            }
+        }
+        powerManager.addThermalStatusListener(thermalListener)
+        ContextCompat.registerReceiver(
+            context,
+            powerSaveReceiver,
+            IntentFilter(Intent.ACTION_POWER_SAVE_MODE_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        onDispose {
+            powerManager.removeThermalStatusListener(thermalListener)
+            context.unregisterReceiver(powerSaveReceiver)
+        }
+    }
+    return PowerRenderState(powerSave, thermalStatus)
+}
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 @Composable
