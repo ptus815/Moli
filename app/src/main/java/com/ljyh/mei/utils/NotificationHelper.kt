@@ -1,6 +1,5 @@
 package com.ljyh.mei.utils
 
-import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
@@ -11,7 +10,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.ljyh.mei.R
-import timber.log.Timber
 
 fun createNotificationChannel(context: Context) {
     val channel = NotificationChannel(
@@ -27,17 +25,6 @@ fun createNotificationChannel(context: Context) {
     notificationManager.createNotificationChannel(channel)
 }
 
-// 检查并申请通知权限
-fun checkAndRequestNotificationPermission(context: Context) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
-        != PackageManager.PERMISSION_GRANTED
-    ) {
-        Timber.tag("NotificationHelper").d("申请权限")
-        // 申请权限
-        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
-    }
-}
 class NotificationHelper(private val context: Context) {
     private val notificationManager = NotificationManagerCompat.from(context)
     private val notificationId = 1

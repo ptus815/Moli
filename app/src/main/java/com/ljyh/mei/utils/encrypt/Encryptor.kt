@@ -4,43 +4,10 @@ import korlibs.crypto.AES
 import korlibs.crypto.Padding
 import korlibs.crypto.md5
 import korlibs.encoding.hex
-import korlibs.encoding.toBase64
 
-private const val presetKey = "0CoJUm6Qyw8W8jud"
-private const val iv = "0102030405060708"
 private const val eapiKey = "e82ckenh8dichen8"
 private val CHARS = "0123456789ABCDEF"
 
-
-/**
- * weapi 接口加密
- *
- * @param data 原始post请求数据
- * @return 加密后的post body
- */
-fun encryptWeAPI(
-    data: String
-): WeApi {
-    val key = createRandomKey()
-
-    return WeApi(
-        params = AES.encryptAesCbc(
-            data = AES.encryptAesCbc(
-                data = data.toByteArray(),
-                key = presetKey.toByteArray(),
-                iv = iv.toByteArray(),
-                padding = Padding.PKCS7Padding
-            ).toBase64().toByteArray(),
-            key = key.toByteArray(),
-            iv = iv.toByteArray(),
-            padding = Padding.PKCS7Padding
-        ).toBase64(),
-        encSecKey = rsaEncrypt(
-            key
-        )
-
-    )
-}
 
 fun decryptEApiBytes(data: ByteArray): ByteArray =
     AES.decryptAesEcb(
@@ -48,8 +15,6 @@ fun decryptEApiBytes(data: ByteArray): ByteArray =
         key = eapiKey.toByteArray(),
         padding = Padding.PKCS7Padding
     )
-
-fun decryptEApi(data: ByteArray): String = decryptEApiBytes(data).decodeToString()
 
 fun encryptEApi(
     url: String,
@@ -100,11 +65,6 @@ fun generateRandomMac(): String {
 
 
 
-
-data class WeApi(
-    val params: String,
-    val encSecKey: String
-)
 
 data class EApi(
     val params: String,

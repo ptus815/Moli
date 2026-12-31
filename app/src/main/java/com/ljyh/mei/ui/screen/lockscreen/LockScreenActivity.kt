@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.ServiceConnection
-import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.icu.util.ChineseCalendar
@@ -15,7 +14,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.provider.MediaStore
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -225,24 +223,20 @@ class LockScreenActivity : ComponentActivity() {
                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP,
         )
-        val keyguard = getSystemService(KeyguardManager::class.java)
-        if (keyguard == null || !keyguard.isKeyguardLocked) {
+        fun open() {
             runCatching { startActivity(homeIntent) }
             finish()
+        }
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        if (keyguard == null || !keyguard.isKeyguardLocked) {
+            open()
             return
         }
         keyguard.requestDismissKeyguard(
             this,
             object : KeyguardManager.KeyguardDismissCallback() {
-                override fun onDismissSucceeded() {
-                    runCatching { startActivity(homeIntent) }
-                    finish()
-                }
-
-                override fun onDismissError() {
-                    runCatching { startActivity(homeIntent) }
-                    finish()
-                }
+                override fun onDismissSucceeded() = open()
+                override fun onDismissError() = open()
             },
         )
     }
@@ -988,86 +982,6 @@ private fun findFlashCameraId(cameraManager: CameraManager?): String? {
     }
     return fallbackId
 }
-
-private val OEM_CAMERA_PACKAGES = listOf(
-    "com.android.camera",
-    "com.miui.camera",
-    "com.oplus.camera",
-    "com.oppo.camera",
-    "com.vivo.camera",
-    "com.huawei.camera",
-    "com.sec.android.app.camera",
-    "com.google.android.GoogleCamera",
-)
-
-private fun resolveCameraIntent(context: Context, preferSecure: Boolean): Intent? {
-    val pm = context.packageManager
-    val actions = if (preferSecure) {
-        listOf(
-            MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE,
-            MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA,
-        )
-    } else {
-        listOf(
-            MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA,
-            MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE,
-        )
-    }
-    for (action in actions) {
-        val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        if (pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY) != null) {
-            return intent
-        }
-    }
-    for (pkg in OEM_CAMERA_PACKAGES) {
-        val launch = pm.getLaunchIntentForPackage(pkg) ?: continue
-        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        return launch
-    }
-    val capture = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-    return capture.takeIf { pm.resolveActivity(it, PackageManager.MATCH_DEFAULT_ONLY) != null }
-}
-
-private fun launchSystemCamera(activity: ComponentActivity) {
-    val keyguard = activity.getSystemService(KeyguardManager::class.java)
-    val isLocked = keyguard?.isKeyguardLocked == true
-
-    // 1. Over lock screen, launch Android's official secure camera action directly so
-    //    MIUI / HyperOS / Pixel / Samsung / OPPO / vivo cameras open immediately without unlocking.
-    if (isLocked) {
-        val secureIntent = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        if (runCatching { activity.startActivity(secureIntent) }.isSuccess) return
-    }
-
-    // 2. Try resolved camera intent directly when unlocked (or if secure action wasn't handled).
-    val directIntent = resolveCameraIntent(activity, preferSecure = isLocked)
-    if (!isLocked && directIntent != null) {
-        if (runCatching { activity.startActivity(directIntent) }.isSuccess) return
-    }
-
-    // 3. When locked and no secure camera handled the intent, request keyguard dismiss then open camera.
-    if (isLocked && keyguard != null) {
-        val fallbackIntent = directIntent ?: Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        keyguard.requestDismissKeyguard(activity, null)
-        runCatching { activity.startActivity(fallbackIntent) }
-        return
-    }
-
-    // 4. Last-resort direct launch without PackageManager resolution gate.
-    val lastResort = listOf(
-        MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA,
-        MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE,
-        MediaStore.ACTION_IMAGE_CAPTURE,
-    )
-    for (action in lastResort) {
-        val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        if (runCatching { activity.startActivity(intent) }.isSuccess) return
-    }
-}
-
 
 private val LYRICS_VERTICAL_FADE_BRUSH = Brush.verticalGradient(
     0.00f to Color.Transparent,

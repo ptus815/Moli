@@ -852,20 +852,6 @@ internal fun ArtistFeaturedAlbumLayout(
 }
 
 @Composable
-private fun ArtistFeaturedAlbumPlaceholder(artworkHeight: Dp = ArtistPopularSongsHeight, landscape: Boolean = true) {
-    ArtistFeaturedAlbumLayout(landscape, artworkHeight,
-        artwork = { Spacer(it.background(MaterialTheme.colorScheme.surfaceVariant)) },
-        information = { repeat(3) { TextPlaceholder() } },
-        action = {
-            Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-                Spacer(Modifier.size(if (landscape) 36.dp else 32.dp).clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant))
-            }
-        },
-    )
-}
-
-@Composable
 internal fun ArtistPopularSongs(
     tracks: List<MediaMetadata>,
     favoriteIds: Set<String>,
@@ -951,13 +937,4 @@ fun SectionTitle(
             }
         }
     }
-}
-
-@Composable
-fun ErrorItem(message: String) {
-    Text(
-        text = message,
-        modifier = Modifier.padding(horizontal = DetailPageHorizontalPadding, vertical = 20.dp),
-        color = MaterialTheme.colorScheme.error
-    )
 }

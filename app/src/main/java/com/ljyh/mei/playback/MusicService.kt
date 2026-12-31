@@ -20,7 +20,6 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.os.SystemClock
 import android.widget.Toast
-import androidx.compose.ui.text.toLowerCase
 import androidx.core.net.toUri
 import androidx.datastore.preferences.core.edit
 import androidx.media3.common.AudioAttributes
@@ -45,13 +44,8 @@ import com.ljyh.mei.source.core.SourcePreferences
 import com.ljyh.mei.source.api.TrackRefCodec
 import com.ljyh.mei.source.core.SourceRouter
 import androidx.media3.datasource.DataSource
-import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.Cache
-import androidx.media3.datasource.cache.CacheDataSource
-import androidx.media3.datasource.cache.CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR
-import androidx.media3.datasource.cache.ContentMetadata
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlayer
@@ -101,7 +95,6 @@ import com.ljyh.mei.constants.NoAudioSourceKey
 import com.ljyh.mei.constants.PrivateFmModeKey
 import com.ljyh.mei.constants.PrivateFmSceneKey
 import com.ljyh.mei.constants.RepeatModeKey
-import com.ljyh.mei.constants.UserAgent
 import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.data.model.metadata
 import com.google.common.collect.ImmutableList
@@ -117,7 +110,6 @@ import com.ljyh.mei.di.repository.SongRepository
 import com.ljyh.mei.extensions.currentMetadata
 import com.ljyh.mei.extensions.mediaItems
 import com.ljyh.mei.extensions.togglePlayPause
-import com.ljyh.mei.playback.CacheManager.getCacheDataSourceFactory
 import com.ljyh.mei.playback.CacheManager.findFullyCachedPlaybackKey
 import com.ljyh.mei.playback.CacheManager.removePlaybackEntries
 import com.ljyh.mei.playback.queue.ListQueue
@@ -138,7 +130,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -149,19 +140,15 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.plus
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.OkHttpClient
 import timber.log.Timber
 import java.lang.ref.WeakReference
 import java.util.Locale.getDefault
-import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
 
@@ -196,9 +183,13 @@ class MusicService : MediaLibraryService(),
     private var notificationSignedIn = false
     private var notificationLikeOwner: MusicProvider? = null
     private var notificationLikeRef: TrackRef? = null
-    private var notificationLiked: Boolean? = null
     private val _currentTrackLiked = MutableStateFlow(false)
     val currentTrackLiked: StateFlow<Boolean> = _currentTrackLiked.asStateFlow()
+    private var notificationLiked: Boolean? = null
+        set(value) {
+            field = value
+            _currentTrackLiked.value = value == true
+        }
     private var notificationLikeGeneration = 0L
     private var notificationLikeMutation: Job? = null
     private var notificationLikeJob: Job? = null
@@ -1591,7 +1582,6 @@ class MusicService : MediaLibraryService(),
         if (notificationLikeRef != ref || previousOwner !== owner) {
             notificationLikeMutation?.cancel()
             notificationLiked = null
-            _currentTrackLiked.value = false
         }
         notificationLikeRef = ref
         notificationLikeOwner = owner
@@ -1610,17 +1600,13 @@ class MusicService : MediaLibraryService(),
                 if (generation == notificationLikeGeneration && notificationLikeTrack() == ref &&
                     sourceRouter.registry.provider(ref.providerId) === owner) {
                     notificationLiked = liked
-                    _currentTrackLiked.value = liked
                     notificationSignedIn = true
                 }
             } catch (cancelled: CancellationException) { throw cancelled
             } catch (error: Exception) {
                 if (generation == notificationLikeGeneration && notificationLikeTrack() == ref) {
                     notificationSignedIn = (error as? SourceException)?.code !in setOf(SourceErrorCode.AUTH_REQUIRED, SourceErrorCode.AUTH_EXPIRED)
-                    if (!notificationSignedIn) {
-                        notificationLiked = null
-                        _currentTrackLiked.value = false
-                    }
+                    if (!notificationSignedIn) notificationLiked = null
                 }
             } finally {
                 if (generation == notificationLikeGeneration) {

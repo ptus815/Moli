@@ -23,7 +23,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.ljyh.mei.R
-import io.github.neoruaa.glasmio.ui.GlasmioIconButton
 import io.github.neoruaa.glasmio.icons.SfIcon
 import com.ljyh.mei.ui.local.LocalNavController
 import com.ljyh.mei.ui.screen.Screen
@@ -56,18 +55,6 @@ internal fun globalProfileHeaderAction(shareContent: LibraryShareContent?): Glas
         onClick = sourceProfileClick(sourceViewModel, profile.providerId),
         overflowSystemName = "person.crop.circle",
     ) { SourceProfileImage(profile, shareContent) }
-}
-
-/** Shared account entry shown on every primary tab's pinned navigation bar. */
-@Composable
-fun GlobalProfileAvatarButton(modifier: Modifier = Modifier) {
-    val sourceViewModel: SourceProfileViewModel = hiltViewModel(LocalActivity.current as ComponentActivity)
-    val profile by sourceViewModel.state.collectAsState()
-    GlasmioIconButton(
-        modifier = modifier,
-        enabled = profile.providerId.isNotBlank() && profile.providerId != ProviderIds.LOCAL,
-        onClick = sourceProfileClick(sourceViewModel, profile.providerId),
-    ) { SourceProfileImage(profile) }
 }
 
 @Composable

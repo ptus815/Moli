@@ -1,9 +1,7 @@
 package com.ljyh.mei.ui.component.player.component.applemusic
 
-import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
-import androidx.annotation.RequiresApi
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.Animatable
@@ -107,8 +105,6 @@ import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.kyant.shapes.Capsule
 import com.ljyh.mei.constants.MiniPlayerHeight
-import com.ljyh.mei.constants.PlayerHorizontalPadding
-import com.ljyh.mei.constants.ThumbnailCornerRadius
 import com.ljyh.mei.ui.component.player.MiniPlayerActions
 import com.ljyh.mei.ui.component.player.component.FluidBackground
 import com.ljyh.mei.ui.component.player.component.LyricScreen
@@ -299,20 +295,6 @@ internal fun AppleMusicPlayer(
             animationSpec = appleMusicControlsFadeSpring(controlsShown),
             label = "LyricControlsFade",
         )
-        // --- 动态计算封面大小 ---
-        // Recover the existing bottom edge before changing the visible cover width.
-        val normalPaddingH = with(density) { (PlayerHorizontalPadding + 24.dp).toPx() }
-        val maxAvailableWidth = maxWidthPx - (normalPaddingH * 2)
-
-        val availableVerticalSpace = maxHeightPx - bottomControlsHeight - topSafeArea - minTopMargin
-
-        val previousSize = min(maxAvailableWidth, availableVerticalSpace.coerceAtLeast(0f)).coerceAtLeast(1f)
-
-        val realAvailableHeight = (maxHeightPx - bottomControlsHeight - topSafeArea)
-        val verticalBias = (realAvailableHeight - previousSize) / 2
-        val previousTop = topSafeArea + verticalBias.coerceAtLeast(with(density) { fmTopInset.toPx() })
-
-        val previousStart = (maxWidthPx - previousSize) / 2
         // BitChord full-bleed edge-to-edge hero artwork: keep height <= screen width (1:1 natural
         // scale so square album covers are never zoomed/cropped horizontally), flush at y=0 and
         // dissolving smoothly into FluidBackground above the title row.
@@ -1008,17 +990,6 @@ internal fun AppleMusicPlayer(
                                     if (showQueue) page = AppleMusicPlayerPage.Artwork
                                     else overlayHandler.showPlaylist()
                                 },
-                                onSleepTimerClick = { overlayHandler.showSleepTimer() },
-                                onAddToPlaylistClick = {
-                                    mediaMetadata?.let { overlayHandler.showAddToPlaylist(it) }
-                                },
-                                onDownloadClick = {
-                                    overlayHandler.handleMoreAction(com.ljyh.mei.ui.model.MoreAction.DOWNLOAD)
-                                },
-                                onCommentClick = {
-                                    overlayHandler.handleMoreAction(com.ljyh.mei.ui.model.MoreAction.COMMENT, mediaMetadata)
-                                },
-                                onMoreClick = { overlayHandler.showMoreAction() },
                                 isCompact = isCompactControls,
                                 controlSpacing = with(density) { controlGap.toDp() },
                                 onProgressTrackTopChanged = { progressTrackTopInRoot = it },

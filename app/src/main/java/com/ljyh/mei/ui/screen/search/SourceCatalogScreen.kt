@@ -1,14 +1,9 @@
 package com.ljyh.mei.ui.screen.search
 
-import android.net.Uri
-import com.ljyh.mei.ui.screen.Screen
-import com.ljyh.mei.ui.local.LocalNavController
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
@@ -16,11 +11,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,26 +21,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
-import androidx.media3.common.util.UnstableApi
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.data.model.toMediaMetadata
 import com.ljyh.mei.source.api.MusicProvider
-import com.ljyh.mei.source.api.ProviderIds
 import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.api.Track
 import com.ljyh.mei.source.api.TrackRefCodec
 import com.ljyh.mei.source.script.sourceTrackArtwork
-import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
-import com.ljyh.mei.ui.local.LocalPlayerConnection
-import com.ljyh.mei.ui.navigation.MeiloXPinnedListPage
 import com.ljyh.mei.ui.navigation.meiloxHeaderAction
-import com.ljyh.mei.ui.component.globalProfileHeaderAction
 import com.ljyh.mei.ui.component.item.TrackMenuAnchorState
 import com.ljyh.mei.ui.component.item.TrackMenuTrigger
 import com.ljyh.mei.ui.component.shimmer.ShimmerHost
@@ -63,7 +48,6 @@ import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import com.ljyh.mei.ui.component.item.GroupedSongRow
 import io.github.neoruaa.glasmio.ui.GlasmioMenu
 import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
-import io.github.neoruaa.glasmio.ui.GlasmioSearchBar
 
 @Composable
 fun sourcePickerHeaderAction(
@@ -111,43 +95,6 @@ fun sourcePickerHeaderAction(
         overflowSystemName = "music.note.list",
         enabled = choices.isNotEmpty(),
     ) { SfIcon("music.note.list", null, size = 22.dp) }
-}
-
-/** Generic catalog surface used when a source does not contribute a native home page. */
-@androidx.annotation.OptIn(UnstableApi::class)
-@Composable
-fun SourceCatalogScreen(title: String, viewModel: SourceSearchViewModel, showProfileAction: Boolean = false) {
-    val state by viewModel.state.collectAsState()
-    val selectedId by viewModel.selectedProviderId.collectAsState()
-    val providers by viewModel.providers.collectAsState()
-    val choices by viewModel.sourceChoices.collectAsState()
-    val player = LocalPlayerConnection.current
-    val nav = LocalNavController.current
-    val focus = LocalFocusManager.current
-    val bottom = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding()
-    var query by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(state.query)) }
-    var active by remember { mutableStateOf(false) }
-    MeiloXPinnedListPage(title, bottomPadding = bottom, verticalArrangement = Arrangement.spacedBy(0.dp), actions = {
-        listOfNotNull(
-            sourcePickerHeaderAction(choices, selectedId, viewModel::selectProvider),
-            if (showProfileAction) globalProfileHeaderAction() else null,
-        )
-    }) {
-        item("source-query") {
-            GlasmioSearchBar(query, { query = it }, active, { active = it },
-                onClose = { active = false; focus.clearFocus() }, placeholder = "搜索歌曲", closeContentDescription = "取消",
-                onSearch = { value ->
-                    val keyword = value.trim()
-                    if (keyword.isNotEmpty()) Screen.SearchResult.navigate(nav) { addPath(Uri.encode(keyword)); addPath(SearchType.Song.type.toString()) }
-                    active = false; focus.clearFocus()
-                },
-                modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
-        }
-        SourceTrackResults(state, providers,
-            onPlay = { tracks, index ->
-                viewModel.playbackQueue(tracks, index, state.query)?.let { player?.playQueue(it) }
-            }, onLoadMore = viewModel::loadMore, onRetry = { viewModel.search(state.query, force = true) })
-    }
 }
 
 fun LazyListScope.SourceTrackResults(

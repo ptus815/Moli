@@ -9,13 +9,10 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -68,7 +65,6 @@ import com.ljyh.mei.ui.screen.playlist.component.TrackItemShimmer
 import com.ljyh.mei.ui.screen.playlist.component.playlistTrackItems
 import com.ljyh.mei.utils.rememberEnumPreference
 import com.ljyh.mei.utils.rememberPreference
-import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.core.LocalGroupedListBackgroundAlpha
 import io.github.neoruaa.glasmio.core.SheetGroupedListBackgroundAlpha
@@ -80,7 +76,6 @@ import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderAction
 import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderCollapseDefaults
 import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderSearchState
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioHeaderSearch
-import io.github.neoruaa.glasmio.ui.GlasmioButton
 import io.github.neoruaa.glasmio.ui.GlasmioCascadingMenu
 import io.github.neoruaa.glasmio.ui.GlasmioCascadingMenuItem
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -407,25 +402,6 @@ internal fun rememberSongListLayoutState(
     // Measuring a single placeholder with restored content state would clamp its saved position.
     val loadingState = remember { LazyListState() }
     return if (isContentReady) contentState else loadingState
-}
-
-/** Small reusable iOS action used by callers that still expose a text action. */
-@Composable
-fun ActionButton(
-    icon: ImageVector,
-    text: String,
-    onClick: () -> Unit,
-    color: androidx.compose.ui.graphics.Color = LocalGlassColors.current.secondaryContent,
-) {
-    GlasmioButton(onClick = onClick) {
-        SfIcon(SfSymbol.Ellipsis, text, size = 18.dp, tint = color)
-        Text(
-            text,
-            style = IosTypography.caption,
-            color = color,
-            modifier = Modifier.padding(start = 6.dp),
-        )
-    }
 }
 
 @Composable

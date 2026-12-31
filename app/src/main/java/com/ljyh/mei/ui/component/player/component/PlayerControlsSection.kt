@@ -79,11 +79,6 @@ fun PlayerControlsSection(
     queueVisible: Boolean,
     onLyricClick: () -> Unit,
     onPlaylistClick: () -> Unit,
-    onSleepTimerClick: () -> Unit,
-    onAddToPlaylistClick: () -> Unit,
-    onDownloadClick: () -> Unit,
-    onCommentClick: () -> Unit,
-    onMoreClick: () -> Unit,
     isCompact: Boolean = false,
     controlSpacing: Dp? = null,
     onProgressTrackTopChanged: ((Float) -> Unit)? = null,
@@ -224,21 +219,19 @@ private fun PlayerVolumeSlider(modifier: Modifier = Modifier) {
                 .height(26.dp)
                 .pointerInput(maxVolume) {
                     detectTapGestures { offset ->
-                        if (size.width <= 0) return@detectTapGestures
-                        applyVolume(offset.x / size.width)
+                        applyVolume(offset.x / size.width.coerceAtLeast(1))
                     }
                 }
                 .pointerInput(maxVolume) {
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
-                            if (size.width <= 0) return@detectHorizontalDragGestures
                             dragging = true
-                            applyVolume(offset.x / size.width)
+                            applyVolume(offset.x / size.width.coerceAtLeast(1))
                         },
                         onHorizontalDrag = { change, _ ->
-                            if (!dragging || size.width <= 0) return@detectHorizontalDragGestures
+                            if (!dragging) return@detectHorizontalDragGestures
                             change.consume()
-                            applyVolume(change.position.x / size.width)
+                            applyVolume(change.position.x / size.width.coerceAtLeast(1))
                         },
                         onDragEnd = { dragging = false },
                         onDragCancel = { dragging = false },
