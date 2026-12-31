@@ -39,7 +39,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -131,76 +130,114 @@ private fun LockScreen(player: Player) {
     val durationMs = player.duration.coerceAtLeast(1L)
     val fraction = scrubFraction ?: (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
 
+    var now by remember { mutableStateOf(java.time.LocalDateTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = java.time.LocalDateTime.now()
+            delay(1000)
+        }
+    }
+
     Box(Modifier.fillMaxSize().background(Color.Black)) {
+        // Full-bleed artwork like Apple Music lock screen.
         AsyncImage(
             model = metadata?.coverUrl,
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize().blur(64.dp),
+            modifier = Modifier.fillMaxSize(),
         )
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
-
-        Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Spacer(Modifier.height(96.dp))
-            AsyncImage(
-                model = metadata?.coverUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.size(300.dp).clip(RoundedCornerShape(16.dp)),
-            )
-            Spacer(Modifier.height(40.dp))
-            Text(
-                text = metadata?.title.orEmpty(),
-                color = Color.White,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = metadata?.artists?.joinToString(" / ") { it.name }.orEmpty(),
-                color = Color.White.copy(alpha = 0.7f),
-                fontSize = 17.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(28.dp))
-            Slider(
-                value = fraction,
-                onValueChange = { scrubFraction = it },
-                onValueChangeFinished = {
-                    scrubFraction?.let { player.seekTo((it * durationMs).toLong()) }
-                    scrubFraction = null
-                },
-                colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = Color.White,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.3f),
+        Box(
+            Modifier.fillMaxSize().background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    listOf(Color.Black.copy(alpha = 0.25f), Color.Transparent, Color.Black.copy(alpha = 0.45f)),
                 ),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatTime((fraction * durationMs).toLong()), color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
-                Text("-" + formatTime(durationMs - (fraction * durationMs).toLong()), color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
+            ),
+        )
+
+        Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+            Spacer(Modifier.height(64.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = now.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")),
+                    color = Color.White,
+                    fontSize = 34.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.size(14.dp))
+                Text(
+                    text = now.format(
+                        java.time.format.DateTimeFormatter.ofPattern("M月d日 EEEE", java.util.Locale.CHINA),
+                    ),
+                    color = Color.White.copy(alpha = 0.9f),
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Medium,
+                )
             }
-            Spacer(Modifier.height(24.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(48.dp),
-            ) {
-                LockScreenButton("backward.fill", 36.dp) { player.seekToPrevious() }
-                LockScreenButton(if (isPlaying) "pause.fill" else "play.fill", 56.dp) { player.togglePlayPause() }
-                LockScreenButton("forward.fill", 36.dp) { player.seekToNext() }
-            }
+
             Spacer(Modifier.weight(1f))
+
+            // Glass control card.
+            Column(
+                modifier = Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(Color.Black.copy(alpha = 0.28f))
+                    .padding(horizontal = 22.dp, vertical = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = metadata?.title.orEmpty(),
+                    color = Color.White,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = metadata?.artists?.joinToString(" / ") { it.name }.orEmpty(),
+                    color = Color.White.copy(alpha = 0.75f),
+                    fontSize = 16.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(formatTime((fraction * durationMs).toLong()), color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
+                    Slider(
+                        value = fraction,
+                        onValueChange = { scrubFraction = it },
+                        onValueChangeFinished = {
+                            scrubFraction?.let { player.seekTo((it * durationMs).toLong()) }
+                            scrubFraction = null
+                        },
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color.White,
+                            activeTrackColor = Color.White,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.35f),
+                        ),
+                        modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+                    )
+                    Text("-" + formatTime(durationMs - (fraction * durationMs).toLong()), color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    LockScreenButton("star", 26.dp) {}
+                    LockScreenButton("backward.fill", 34.dp) { player.seekToPrevious() }
+                    LockScreenButton(if (isPlaying) "pause.fill" else "play.fill", 50.dp) { player.togglePlayPause() }
+                    LockScreenButton("forward.fill", 34.dp) { player.seekToNext() }
+                    LockScreenButton("airplayaudio", 26.dp) {}
+                }
+            }
+
+            Spacer(Modifier.height(28.dp))
             Box(
-                Modifier.padding(bottom = 12.dp).size(width = 140.dp, height = 5.dp)
-                    .clip(Capsule()).background(Color.White.copy(alpha = 0.6f)),
+                Modifier.align(Alignment.CenterHorizontally).padding(bottom = 12.dp)
+                    .size(width = 140.dp, height = 5.dp)
+                    .clip(Capsule()).background(Color.White.copy(alpha = 0.7f)),
             )
         }
     }
