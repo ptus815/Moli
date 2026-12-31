@@ -1092,14 +1092,16 @@ private fun findFlashCameraId(cameraManager: CameraManager?): String? {
 }
 
 private val BITCHORD_CLOCK_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("H:mm")
-private val LOCK_SCREEN_ENGLISH_DATE_FORMATTER: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("MMM d, EEE", Locale.US)
+private val LOCK_SCREEN_FALLBACK_DATE_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("MMM d, EEE · yyyy", Locale.ENGLISH)
 private val BITCHORD_ENGLISH_DATE_FORMATTER: DateTimeFormatter =
     DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US)
 
-private val CHINESE_WEEKDAY_NAMES = arrayOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+private val HEAVENLY_STEMS = charArrayOf('甲', '乙', '丙', '丁', '戊', '己', '庚', '辛', '壬', '癸')
+private val EARTHLY_BRANCHES = charArrayOf('子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥')
 private val LUNAR_MONTH_NAMES = arrayOf(
-    "正", "二", "三", "四", "五", "六", "七", "八", "九", "十", "冬", "腊",
+    "正月", "二月", "三月", "四月", "五月", "六月",
+    "七月", "八月", "九月", "十月", "十一月", "腊月",
 )
 private val LUNAR_DAY_NAMES = arrayOf(
     "初一", "初二", "初三", "初四", "初五", "初六", "初七", "初八", "初九", "初十",
@@ -1111,47 +1113,59 @@ internal fun formatBitChordLockScreenDate(
     dateTime: LocalDateTime,
     locale: Locale = Locale.getDefault(),
 ): String = if (locale.language.equals("zh", ignoreCase = true)) {
-    val weekday = formatChineseWeekdayShort(dateTime.dayOfWeek.value)
+    val weekday = formatChineseWeekdayShort(dateTime.dayOfWeek)
     "${dateTime.monthValue}月${dateTime.dayOfMonth}日$weekday"
 } else {
     dateTime.format(BITCHORD_ENGLISH_DATE_FORMATTER.withLocale(locale))
 }
 
-internal fun formatChineseWeekdayShort(dayOfWeekValue: Int): String =
-    CHINESE_WEEKDAY_NAMES[(dayOfWeekValue - 1).coerceIn(0, CHINESE_WEEKDAY_NAMES.lastIndex)]
+internal fun formatChineseWeekdayShort(dayOfWeek: java.time.DayOfWeek): String = when (dayOfWeek) {
+    java.time.DayOfWeek.MONDAY -> "周一"
+    java.time.DayOfWeek.TUESDAY -> "周二"
+    java.time.DayOfWeek.WEDNESDAY -> "周三"
+    java.time.DayOfWeek.THURSDAY -> "周四"
+    java.time.DayOfWeek.FRIDAY -> "周五"
+    java.time.DayOfWeek.SATURDAY -> "周六"
+    java.time.DayOfWeek.SUNDAY -> "周日"
+}
 
 internal fun formatChineseLunarPart(
-    month: Int,
+    cycleYear: Int,
+    monthZeroBased: Int,
     dayOfMonth: Int,
     isLeapMonth: Boolean,
 ): String {
-    val monthName = LUNAR_MONTH_NAMES[month.coerceIn(0, LUNAR_MONTH_NAMES.lastIndex)]
-    val dayName = LUNAR_DAY_NAMES[(dayOfMonth - 1).coerceIn(0, LUNAR_DAY_NAMES.lastIndex)]
+    val idx = (cycleYear - 1).mod(60)
+    val ganzhi = "${HEAVENLY_STEMS[idx % 10]}${EARTHLY_BRANCHES[idx % 12]}年"
     val leapPrefix = if (isLeapMonth) "闰" else ""
-    return "${leapPrefix}${monthName}月$dayName"
+    val monthText = LUNAR_MONTH_NAMES[monthZeroBased.coerceIn(0, 11)]
+    val dayText = LUNAR_DAY_NAMES[(dayOfMonth - 1).coerceIn(0, 29)]
+    return "$ganzhi$leapPrefix$monthText$dayText"
 }
 
 internal fun formatLockScreenDateHeader(
-    dateTime: LocalDateTime,
+    now: LocalDateTime,
     locale: Locale = Locale.getDefault(),
-    zoneId: ZoneId = ZoneId.systemDefault(),
 ): String {
-    if (!locale.language.equals("zh", ignoreCase = true)) {
-        return "${dateTime.format(LOCK_SCREEN_ENGLISH_DATE_FORMATTER.withLocale(locale))} · ${dateTime.year}"
+    if (locale.language != "zh") {
+        return now.format(LOCK_SCREEN_FALLBACK_DATE_FORMATTER)
     }
-    val weekday = formatChineseWeekdayShort(dateTime.dayOfWeek.value)
+    val weekday = formatChineseWeekdayShort(now.dayOfWeek)
     val lunarPart = runCatching {
-        val lunar = ChineseCalendar().apply {
-            timeInMillis = dateTime.atZone(zoneId).toInstant().toEpochMilli()
-        }
+        val epochMillis = now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val cal = ChineseCalendar(java.util.Date(epochMillis))
         formatChineseLunarPart(
-            month = lunar.get(ChineseCalendar.MONTH),
-            dayOfMonth = lunar.get(ChineseCalendar.DAY_OF_MONTH),
-            isLeapMonth = lunar.get(ChineseCalendar.IS_LEAP_MONTH) != 0,
+            cycleYear = cal.get(ChineseCalendar.YEAR),
+            monthZeroBased = cal.get(ChineseCalendar.MONTH),
+            dayOfMonth = cal.get(ChineseCalendar.DAY_OF_MONTH),
+            isLeapMonth = cal.get(ChineseCalendar.IS_LEAP_MONTH) == 1,
         )
     }.getOrNull()
-    val solarPart = "${dateTime.monthValue}月${dateTime.dayOfMonth}日 $weekday"
-    return if (lunarPart != null) "$solarPart · $lunarPart" else solarPart
+    return if (lunarPart != null) {
+        "${now.monthValue}月${now.dayOfMonth}日$weekday · $lunarPart"
+    } else {
+        "${now.year}年${now.monthValue}月${now.dayOfMonth}日$weekday"
+    }
 }
 
 private val CARD_SHAPE = ContinuousRoundedRectangle(30.dp)
