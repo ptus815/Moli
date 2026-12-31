@@ -40,6 +40,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
 import com.ljyh.mei.ui.component.sheet.LocalPlayerSheet
 import com.ljyh.mei.ui.component.player.rememberPlayerSheetPresentation
 import androidx.compose.runtime.Composable
@@ -176,6 +183,7 @@ internal fun AppleMusicPlayer(
     // --- 从状态容器获取数据 ---
     val sharedArtwork = LocalPlayerArtwork.current
     val mediaMetadata by stateContainer.mediaMetadata
+    val queueTitle by stateContainer.playerConnection.queueTitle.collectAsState()
     val isPlaying by stateContainer.isPlaying
     val playbackState by stateContainer.playbackState
     val lyricLine by remember { derivedStateOf { stateContainer.lyricLine } }
@@ -311,17 +319,16 @@ internal fun AppleMusicPlayer(
         val previousTop = topSafeArea + verticalBias.coerceAtLeast(with(density) { fmTopInset.toPx() })
 
         val previousStart = (maxWidthPx - previousSize) / 2
-        val normalBounds = appleMusicAlbumBounds(
-            Rect(previousStart, previousTop, previousStart + previousSize,
-                maxOf(previousTop + previousSize, artworkTopLimit + preferredArtworkSize)),
-            viewportWidth = maxWidthPx,
-            // Flamingo uses 15.dp outer padding plus 9.dp inner padding while playing.
-            horizontalInset = with(density) { AppleMusicDimensions.artworkInset.toPx() },
-            topLimit = artworkTopLimit,
-            bottomLimit = if (showAlbumInfo) albumTop - minTopMargin
-                else maxHeightPx - measuredControlsHeight - minTopMargin,
+        // BitChord full-bleed edge-to-edge hero artwork: starts flush at y=0 behind the status bar
+        // and dissolves smoothly into FluidBackground right above/behind the title row.
+        val heroArtBottom = (
+            if (showAlbumInfo) albumTop + with(density) { 42.dp.toPx() }
+            else maxHeightPx - measuredControlsHeight
+        ).coerceIn(
+            min(maxWidthPx * 0.92f, maxHeightPx * 0.64f),
+            maxHeightPx * 0.68f,
         )
-        val normalSize = normalBounds.width
+        val normalBounds = Rect(0f, 0f, maxWidthPx, heroArtBottom)
 
         // Publish cover anchor bounds in root coordinates for the inline rectangular MV player.
         val mvInlineBounds = remember(normalBounds, playerBoundsInRoot) {
@@ -398,14 +405,15 @@ internal fun AppleMusicPlayer(
                     albumTop + (albumRowSize.height - albumActionsSize.height) / 2f)
             } else headerActionsOrigin()
         }
-        val normalRadius = with(density) { 12.dp.toPx() }
-        val normalShadow = with(density) { 16.dp.toPx() }
-        // Keep image measurement stable; only layer properties observe animation frames.
-        val artworkLayoutSize = normalSize.roundToInt().coerceAtLeast(1)
+        val normalRadius = 0f
+        val normalShadow = 0f
+        // Keep full-bleed aspect ratio measurement stable; morph smoothly to the square header thumbnail.
+        val artworkLayoutWidth = normalBounds.width.roundToInt().coerceAtLeast(1)
+        val artworkLayoutHeight = normalBounds.height.roundToInt().coerceAtLeast(1)
         val artworkFrame = {
             appleMusicArtworkFrame(
                 normalBounds, headerBounds(), normalRadius, headerRadius, normalShadow,
-                if (currentExpanded.value) animatedPlaybackCoverScale.value else if (currentPlaying.value) 1f else 0.75f,
+                1f,
                 lyricAnimFraction.value,
             )
         }
@@ -550,21 +558,166 @@ internal fun AppleMusicPlayer(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer()
+                    .drawWithContent {
+                        // Release the viewport continuously while artwork flies back to the album.
+                        val clipProgress = lyricAnimFraction.value * queueHeaderFraction.value
+                        val bottom = size.height + (headerTop + queueViewportHeight.value - size.height) * clipProgress
+                        clipRect(top = headerTop * clipProgress, bottom = bottom.coerceAtLeast(headerTop * clipProgress)) {
+                            this@drawWithContent.drawContent()
+                        }
+                    }
+                    .layerBackdrop(playerCoverBackdrop, reuseContent = true)
+                    .trackBackdropPosition(playerCoverBackdrop),
+            ) {
+                PlayerArtworkTransition(
+                    coverUrl = coverUrl,
+                    contentDescription = "Cover",
+                    transitionSpec = { appleMusicArtworkTransition() },
+                    modifier = Modifier
+                        .playerArtworkMotion(artworkFrame)
+                        .size(
+                            width = with(density) { artworkLayoutWidth.toDp() },
+                            height = with(density) { artworkLayoutHeight.toDp() },
+                        )
+                        .playerArtwork(
+                            geometry = {
+                                PlayerArtworkGeometry(
+                                    artworkFrame().bounds,
+                                    IntSize(artworkLayoutWidth, artworkLayoutHeight),
+                                    opacity = artworkOpacity(),
+                                    clipBounds = if (queueHeaderFraction.value > 0f) {
+                                        val clipProgress = lyricAnimFraction.value * queueHeaderFraction.value
+                                        Rect(
+                                            0f, headerTop * clipProgress, maxWidthPx,
+                                            maxHeightPx + (headerTop + queueViewportHeight.value - maxHeightPx) * clipProgress,
+                                        )
+                                    } else null,
+                                )
+                            },
+                            cornerRadius = {
+                                val frame = artworkFrame()
+                                with(density) { (frame.cornerRadius * artworkLayoutWidth / frame.bounds.width.coerceAtLeast(1f)).toDp() }
+                            },
+                            shadowElevation = {
+                                val frame = artworkFrame()
+                                with(density) { (frame.shadowElevation * artworkLayoutWidth / frame.bounds.width.coerceAtLeast(1f)).toDp() }
+                            },
+                        )
+                        .playerArtworkAppearance(artworkFrame, artworkOpacity)
+                        .then(
+                            if (sheetExpanded && !inlineHeaderVisible && !(stateContainer.mvVisible && !showDetail)) Modifier.clickable {
+                                if (showDetail) {
+                                    page = AppleMusicPlayerPage.Artwork
+                                } else if (mediaMetadata != null && mediaMetadata?.isPodcast != true) {
+                                    stateContainer.openMv()
+                                }
+                            }
+                            else Modifier.clearAndSetSemantics { },
+                        )
+                ) { currentCoverUrl ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                            .drawWithContent {
+                                drawContent()
+                                // BitChord smootherstep 42% bottom dissolve in Artwork mode;
+                                // fades away cleanly as the cover morphs into the Lyrics/Queue thumbnail.
+                                val dissolve = (1f - lyricAnimFraction.value * 1.6f).coerceIn(0f, 1f)
+                                if (dissolve > 0.01f) {
+                                    drawRect(
+                                        brush = Brush.verticalGradient(
+                                            0.00f to Color.Black,
+                                            0.56f to Color.Black,
+                                            0.67f to Color.Black.copy(alpha = 1f - 0.14f * dissolve),
+                                            0.78f to Color.Black.copy(alpha = 1f - 0.44f * dissolve),
+                                            0.88f to Color.Black.copy(alpha = 1f - 0.78f * dissolve),
+                                            0.96f to Color.Black.copy(alpha = 1f - 0.96f * dissolve),
+                                            1.00f to Color.Black.copy(alpha = 1f - dissolve),
+                                        ),
+                                        blendMode = BlendMode.DstIn,
+                                    )
+                                }
+                            },
+                    ) {
+                        if (currentCoverUrl != null) {
+                            val retainedPainter = remember(currentCoverUrl) {
+                                sharedArtwork?.takeIf { it.first == currentCoverUrl }?.second
+                            }
+                            val painter = sharedArtwork?.takeIf { it.first == currentCoverUrl }?.second
+                                ?: retainedPainter
+                            if (painter != null) Image(
+                                painter = painter,
+                                contentDescription = "Cover",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer()
                     .layerBackdrop(playerContentBackdrop, reuseContent = true)
                     .trackBackdropPosition(playerContentBackdrop),
             ) {
 
+                // Subtle top status-bar scrim for contrast over bright full-bleed artwork.
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = with(density) { topSafeArea.toDp() } + AppleMusicDimensions.handleTopInset)
-                        .size(width = 58.dp, height = AppleMusicDimensions.handleHeight)
-                        .playerAdditiveBlend()
+                        .fillMaxWidth()
+                        .height(with(density) { topSafeArea.toDp() } + 84.dp)
+                        .graphicsLayer { alpha = (1f - lyricAnimFraction.value).coerceIn(0f, 1f) }
                         .background(
-                            Color.White.copy(alpha = 0.3f),
-                            Capsule(),
+                            Brush.verticalGradient(
+                                0f to Color.Black.copy(alpha = 0.38f),
+                                1f to Color.Transparent,
+                            ),
                         ),
                 )
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = with(density) { topSafeArea.toDp() } + 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 44.dp, height = AppleMusicDimensions.handleHeight)
+                            .background(
+                                Color.White.copy(alpha = 0.44f),
+                                Capsule(),
+                            ),
+                    )
+                    val sourceCaption = queueTitle?.takeIf { it.isNotBlank() }
+                        ?: mediaMetadata?.album?.title?.takeIf { it.isNotBlank() }
+                    if (sourceCaption != null) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Playing from $sourceCaption",
+                            style = TextStyle(
+                                color = Color.White.copy(alpha = 0.78f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                shadow = Shadow(
+                                    color = Color.Black.copy(alpha = 0.40f),
+                                    offset = Offset(0f, 1f),
+                                    blurRadius = 6f,
+                                ),
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .padding(horizontal = 48.dp)
+                                .graphicsLayer {
+                                    alpha = (1f - lyricAnimFraction.value * 2f).coerceIn(0f, 1f)
+                                },
+                        )
+                    }
+                }
 
                 var progressTrackTopInRoot by remember(screenWidth, maxHeightPx) { mutableStateOf<Float?>(null) }
                 val lyricEntryTranslationY = {
@@ -738,10 +891,10 @@ internal fun AppleMusicPlayer(
                 mediaMetadata?.let { metadata ->
                     if (showAlbumInfo) {
                         val albumTitleStyle = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 18.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold,
+                            fontSize = 21.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold,
                         )
                         val albumArtistStyle = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 17.sp, lineHeight = 21.sp, fontWeight = FontWeight.Normal,
+                            fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal,
                         )
                         // Anchor the row independently of fallback-font text height, like the lyric header.
                         val albumInfoHeight = with(density) {
@@ -911,82 +1064,7 @@ internal fun AppleMusicPlayer(
                     }
                 }
             }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer()
-                    .drawWithContent {
-                        // Release the viewport continuously while artwork flies back to the album.
-                        val clipProgress = lyricAnimFraction.value * queueHeaderFraction.value
-                        val bottom = size.height + (headerTop + queueViewportHeight.value - size.height) * clipProgress
-                        clipRect(top = headerTop * clipProgress, bottom = bottom.coerceAtLeast(headerTop * clipProgress)) {
-                            this@drawWithContent.drawContent()
-                        }
-                    }
-                    .layerBackdrop(playerCoverBackdrop, reuseContent = true)
-                    .trackBackdropPosition(playerCoverBackdrop),
-            ) {
-                PlayerArtworkTransition(
-                    coverUrl = coverUrl,
-                    contentDescription = "Cover",
-                    transitionSpec = { appleMusicArtworkTransition() },
-                    modifier = Modifier
-                        .playerArtworkMotion(artworkFrame)
-                        .size(with(density) { artworkLayoutSize.toDp() })
-                        .playerArtwork(
-                            geometry = {
-                                PlayerArtworkGeometry(
-                                    artworkFrame().bounds,
-                                    IntSize(artworkLayoutSize, artworkLayoutSize),
-                                    opacity = artworkOpacity(),
-                                    clipBounds = if (queueHeaderFraction.value > 0f) {
-                                        val clipProgress = lyricAnimFraction.value * queueHeaderFraction.value
-                                        Rect(
-                                            0f, headerTop * clipProgress, maxWidthPx,
-                                            maxHeightPx + (headerTop + queueViewportHeight.value - maxHeightPx) * clipProgress,
-                                        )
-                                    } else null,
-                                )
-                            },
-                            cornerRadius = {
-                                val frame = artworkFrame()
-                                with(density) { (frame.cornerRadius * artworkLayoutSize / frame.bounds.width.coerceAtLeast(1f)).toDp() }
-                            },
-                            shadowElevation = {
-                                val frame = artworkFrame()
-                                with(density) { (frame.shadowElevation * artworkLayoutSize / frame.bounds.width.coerceAtLeast(1f)).toDp() }
-                            },
-                        )
-                        .playerArtworkAppearance(artworkFrame, artworkOpacity)
-                        .then(
-                            if (sheetExpanded && !inlineHeaderVisible && !(stateContainer.mvVisible && !showDetail)) Modifier.clickable {
-                                if (showDetail) {
-                                    page = AppleMusicPlayerPage.Artwork
-                                } else if (mediaMetadata != null && mediaMetadata?.isPodcast != true) {
-                                    stateContainer.openMv()
-                                }
-                            }
-                            else Modifier.clearAndSetSemantics { },
-                        )
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                ) { currentCoverUrl ->
-                    Box(Modifier.fillMaxSize()) {
-                        if (currentCoverUrl != null) {
-                            val retainedPainter = remember(currentCoverUrl) {
-                                sharedArtwork?.takeIf { it.first == currentCoverUrl }?.second
-                            }
-                            val painter = sharedArtwork?.takeIf { it.first == currentCoverUrl }?.second
-                                ?: retainedPainter
-                            if (painter != null) Image(
-                                painter = painter,
-                                contentDescription = "Cover",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                    }
-                }
-            }
+
             }
         }
     }

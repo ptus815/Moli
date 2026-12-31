@@ -195,6 +195,8 @@ class MusicService : MediaLibraryService(),
     private var notificationLikeOwner: MusicProvider? = null
     private var notificationLikeRef: TrackRef? = null
     private var notificationLiked: Boolean? = null
+    private val _currentTrackLiked = MutableStateFlow(false)
+    val currentTrackLiked: StateFlow<Boolean> = _currentTrackLiked.asStateFlow()
     private var notificationLikeGeneration = 0L
     private var notificationLikeMutation: Job? = null
     private var notificationLikeJob: Job? = null
@@ -1587,6 +1589,7 @@ class MusicService : MediaLibraryService(),
         if (notificationLikeRef != ref || previousOwner !== owner) {
             notificationLikeMutation?.cancel()
             notificationLiked = null
+            _currentTrackLiked.value = false
         }
         notificationLikeRef = ref
         notificationLikeOwner = owner
@@ -1605,13 +1608,17 @@ class MusicService : MediaLibraryService(),
                 if (generation == notificationLikeGeneration && notificationLikeTrack() == ref &&
                     sourceRouter.registry.provider(ref.providerId) === owner) {
                     notificationLiked = liked
+                    _currentTrackLiked.value = liked
                     notificationSignedIn = true
                 }
             } catch (cancelled: CancellationException) { throw cancelled
             } catch (error: Exception) {
                 if (generation == notificationLikeGeneration && notificationLikeTrack() == ref) {
                     notificationSignedIn = (error as? SourceException)?.code !in setOf(SourceErrorCode.AUTH_REQUIRED, SourceErrorCode.AUTH_EXPIRED)
-                    if (!notificationSignedIn) notificationLiked = null
+                    if (!notificationSignedIn) {
+                        notificationLiked = null
+                        _currentTrackLiked.value = false
+                    }
                 }
             } finally {
                 if (generation == notificationLikeGeneration) {
@@ -1622,6 +1629,14 @@ class MusicService : MediaLibraryService(),
                 }
             }
         }
+    }
+
+    fun refreshCurrentTrackLike() {
+        refreshNotificationLike(force = true)
+    }
+
+    fun toggleCurrentTrackLike() {
+        toggleCurrentFavorite()
     }
 
     private fun toggleCurrentFavorite(): ListenableFuture<SessionResult> {

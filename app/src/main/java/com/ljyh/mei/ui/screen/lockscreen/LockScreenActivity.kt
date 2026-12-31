@@ -8,6 +8,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.graphics.Paint
+import android.graphics.Rect as AndroidRect
+import android.graphics.Typeface
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.icu.util.ChineseCalendar
@@ -21,16 +24,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -39,9 +40,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -52,15 +53,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,24 +78,31 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.asComposePath
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
@@ -97,9 +112,12 @@ import coil3.compose.AsyncImage
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.kyant.shapes.Capsule
 import com.ljyh.mei.data.model.MediaMetadata
+import com.ljyh.mei.data.model.mediaId
 import com.ljyh.mei.extensions.currentMetadata
 import com.ljyh.mei.extensions.togglePlayPause
 import com.ljyh.mei.playback.MusicService
+import com.ljyh.mei.playback.toSystemLyricSong
+import com.ljyh.mei.utils.lyric.lyricStorageKey
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
@@ -115,7 +133,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 /**
- * 音乐锁屏。
+ * 音乐锁屏（BitChord / iOS 26 液态玻璃风格）。
  *
  * 「双锁屏」的成因与这里的处理：
  * - 界面用 [ComponentActivity.setShowWhenLocked] 贴在系统钥匙屏之上，钥匙屏本身并不会消失，
@@ -127,141 +145,144 @@ import kotlinx.coroutines.delay
 class LockScreenActivity : ComponentActivity() {
 
     private var player by mutableStateOf<Player?>(null)
+    private var musicService by mutableStateOf<MusicService?>(null)
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-            player = (service as MusicService.MusicBinder).service.player
+            val svc = (service as MusicService.MusicBinder).service
+            musicService = svc
+            player = svc.player
+            svc.refreshCurrentTrackLike()
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
+            musicService = null
             player = null
         }
     }
 
-    private val userPresentReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) = finish()
+    /** 锁屏期间如果息屏后又亮屏，不需要干别的；只有真的解锁退出了才关。 */
+    private val unlockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_USER_PRESENT) {
+                finish()
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val transparent = android.graphics.Color.TRANSPARENT
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(transparent),
-            navigationBarStyle = SystemBarStyle.dark(transparent),
-        )
+
+        // 贴在系统锁屏之上；不主动亮屏，避免兜里误触反复点亮屏幕。
         setShowWhenLocked(true)
-        // 息屏后系统可能刚好在灭屏，要求这次启动顺带点亮屏幕，避免界面挂在熄灭的屏幕上不显示。
-        setTurnScreenOn(true)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        isVisible = true
-        NotificationManagerCompat.from(this).cancel(NOTIFICATION_ID)
-        bindService(Intent(this, MusicService::class.java), connection, BIND_AUTO_CREATE)
-        registerReceiver(userPresentReceiver, IntentFilter(Intent.ACTION_USER_PRESENT))
+        setTurnScreenOn(false)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv() and 0)
+        // 清掉可能残留的锁屏通知。
+        NotificationManagerCompat.from(this).cancel(MusicService.LOCK_SCREEN_NOTIFICATION_ID)
+
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
+
+        bindService(Intent(this, MusicService::class.java), connection, Context.BIND_AUTO_CREATE)
+        registerReceiver(unlockReceiver, IntentFilter(Intent.ACTION_USER_PRESENT))
+
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                val currentPlayer = player
-                if (currentPlayer != null) {
+                val activePlayer = player
+                if (activePlayer != null) {
                     LockScreen(
-                        player = currentPlayer,
-                        onRequestUnlock = ::requestUnlock,
-                        onLaunchCamera = { launchSystemCamera(this) },
+                        player = activePlayer,
+                        musicService = musicService,
+                        onRequestUnlock = ::requestUnlockAndFinish,
+                        onLaunchCamera = ::launchCamera,
                     )
+                } else {
+                    Box(Modifier.fillMaxSize().background(Color.Black))
                 }
             }
         }
     }
 
-    override fun onStart() {
-        super.onStart()
-        isVisible = true
-    }
-
-    override fun onStop() {
-        isVisible = false
-        super.onStop()
-    }
-
     override fun onDestroy() {
-        isVisible = false
-        runCatching { unregisterReceiver(userPresentReceiver) }
-        runCatching { unbindService(connection) }
         super.onDestroy()
+        runCatching { unregisterReceiver(unlockReceiver) }
+        runCatching { unbindService(connection) }
     }
 
-    /**
-     * 上滑解锁：
-     * - 设备没有设置安全锁屏 → 顺手收起系统钥匙屏，用户一步到桌面，等于被这块锁屏接管；
-     * - 设备有密码 / 图案 / 生物识别 → 收起本界面，把认证画面让给系统（这一步绕不过去）。
-     */
-    private fun requestUnlock() {
+    private fun requestUnlockAndFinish() {
         val keyguard = getSystemService(KeyguardManager::class.java)
-        if (keyguard != null && keyguard.isKeyguardLocked && !keyguard.isDeviceSecure) {
-            runCatching { keyguard.requestDismissKeyguard(this, null) }
+        if (keyguard == null || !keyguard.isKeyguardLocked) {
+            finish()
+            return
         }
-        finish()
+        // 未设置 PIN/图案/生物识别时直接让系统收起钥匙屏，用户不用划两次；
+        // 设置了安全锁屏时弹出系统解锁界面，验证通过后自动进桌面。
+        keyguard.requestDismissKeyguard(
+            this,
+            object : KeyguardManager.KeyguardDismissCallback() {
+                override fun onDismissSucceeded() {
+                    finish()
+                }
+
+                override fun onDismissError() {
+                    finish()
+                }
+            },
+        )
+    }
+
+    private fun launchCamera() {
+        val intent = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val fallback = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val target = if (intent.resolveActivity(packageManager) != null) intent else fallback
+        runCatching { startActivity(target) }
     }
 
     companion object {
-        const val NOTIFICATION_ID = 0x4C4F434B
-
-        /** 供 [MusicService] 判断是否还需要再次拉起，避免重复启动同一块锁屏。 */
-        @Volatile
-        var isVisible: Boolean = false
-            private set
+        fun launchIntent(context: Context): Intent =
+            Intent(context, LockScreenActivity::class.java)
+                .addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS or
+                        Intent.FLAG_ACTIVITY_NO_USER_ACTION,
+                )
     }
 }
-
-private val LOCK_SCREEN_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
-private val LOCK_SCREEN_FALLBACK_DATE_FORMATTER: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("MMM d, EEE · yyyy", Locale.ENGLISH)
-
-private val HERO_ARTWORK_FADE_BRUSH = Brush.verticalGradient(
-    0.00f to Color.White.copy(alpha = 0.72f),
-    0.08f to Color.White,
-    0.72f to Color.White,
-    0.90f to Color.White.copy(alpha = 0.35f),
-    1.00f to Color.Transparent,
-)
-
-private val LOCK_SCREEN_SCRIM_BRUSH = Brush.verticalGradient(
-    0.00f to Color.Black.copy(alpha = 0.24f),
-    0.16f to Color.Transparent,
-    0.58f to Color.Transparent,
-    0.78f to Color.Black.copy(alpha = 0.20f),
-    1.00f to Color.Black.copy(alpha = 0.48f),
-)
-
-private val GLASS_RIM_BRUSH = Brush.verticalGradient(
-    0.0f to Color.White.copy(alpha = 0.46f),
-    0.45f to Color.White.copy(alpha = 0.22f),
-    1.0f to Color.White.copy(alpha = 0.30f),
-)
-
-private val CLOCK_TEXT_SHADOW = Shadow(
-    color = Color.Black.copy(alpha = 0.34f),
-    offset = Offset(0f, 1.5f),
-    blurRadius = 8f,
-)
-
-private val CARD_SHAPE = ContinuousRoundedRectangle(28.dp)
 
 @Composable
 private fun LockScreen(
     player: Player,
+    musicService: MusicService?,
     onRequestUnlock: () -> Unit,
     onLaunchCamera: () -> Unit,
 ) {
-    var metadata by remember { mutableStateOf(player.currentMetadata) }
-    var isPlaying by remember { mutableStateOf(player.isPlaying) }
+    var metadata by remember(player) { mutableStateOf(player.currentMetadata) }
+    var isPlaying by remember(player) { mutableStateOf(player.isPlaying) }
+    var playbackState by remember(player) { mutableIntStateOf(player.playbackState) }
+    var showLyrics by remember { mutableStateOf(false) }
+
+    val isLiked by remember(musicService) {
+        musicService?.currentTrackLiked
+    }?.collectAsState() ?: remember { mutableStateOf(false) }
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 metadata = player.currentMetadata
+                musicService?.refreshCurrentTrackLike()
             }
 
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+            }
+
+            override fun onPlaybackStateChanged(state: Int) {
+                playbackState = state
             }
         }
         player.addListener(listener)
@@ -302,6 +323,11 @@ private fun LockScreen(
         animationSpec = tween(durationMillis = if (dragging) 0 else 220),
         label = "lock-screen-drag",
     )
+    val heroArtAlpha by animateFloatAsState(
+        targetValue = if (showLyrics) 0.16f else 1f,
+        animationSpec = tween(durationMillis = 320),
+        label = "lock-screen-art-alpha",
+    )
 
     Box(
         modifier = Modifier
@@ -328,9 +354,7 @@ private fun LockScreen(
                 )
             },
     ) {
-        // Atmospheric blurred album backdrop + cleanly framed hero artwork blended seamlessly
-        // so Apple Music lock screen glass cards sample rich frosted artwork behind them.
-        // 这里只依赖 metadata，播放进度 / 时钟的变化不再触发这层重绘。
+        // Full-bleed blurred album backdrop + BitChord smootherstep top/bottom-faded hero artwork.
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -347,7 +371,7 @@ private fun LockScreen(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.14f)),
+                    .background(Color.Black.copy(alpha = 0.18f)),
             )
             AsyncImage(
                 model = metadata?.coverUrl,
@@ -355,12 +379,15 @@ private fun LockScreen(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(0.86f)
+                    .fillMaxHeight(0.76f)
                     .align(Alignment.TopCenter)
-                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .graphicsLayer {
+                        alpha = heroArtAlpha
+                        compositingStrategy = CompositingStrategy.Offscreen
+                    }
                     .drawWithContent {
                         drawContent()
-                        drawRect(brush = HERO_ARTWORK_FADE_BRUSH, blendMode = BlendMode.DstIn)
+                        drawRect(brush = HERO_ARTWORK_EDGE_FADE_BRUSH, blendMode = BlendMode.DstIn)
                     },
             )
             Box(
@@ -377,14 +404,47 @@ private fun LockScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 18.dp),
         ) {
-            Spacer(Modifier.height(12.dp))
-            LockScreenHeader()
+            Spacer(Modifier.height(22.dp))
+            LockScreenHeader(backdrop = backdrop)
 
-            Spacer(Modifier.weight(1f))
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                AnimatedVisibility(
+                    visible = showLyrics && musicService != null,
+                    enter = fadeIn(tween(240)),
+                    exit = fadeOut(tween(200)),
+                ) {
+                    if (musicService != null) {
+                        LockScreenLyricsOverlay(
+                            player = player,
+                            musicService = musicService,
+                            metadata = metadata,
+                            isPlaying = isPlaying,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 8.dp, vertical = 14.dp),
+                        )
+                    }
+                }
+            }
 
-            LockScreenControlCard(player = player, metadata = metadata, isPlaying = isPlaying, backdrop = backdrop)
+            LockScreenControlCard(
+                player = player,
+                metadata = metadata,
+                isPlaying = isPlaying,
+                isBuffering = playbackState == Player.STATE_BUFFERING,
+                isLiked = isLiked,
+                lyricsActive = showLyrics,
+                backdrop = backdrop,
+                onToggleLike = { musicService?.toggleCurrentTrackLike() },
+                onToggleLyrics = { showLyrics = !showLyrics },
+            )
 
-            Spacer(Modifier.height(26.dp))
+            Spacer(Modifier.height(24.dp))
 
             Row(
                 modifier = Modifier
@@ -427,9 +487,15 @@ private fun LockScreen(
     }
 }
 
-/** 时间头。独立作用域：只按分钟对齐刷新，不会带着整块锁屏一起重组。 */
+/**
+ * BitChord / iOS 26 风格大号液态玻璃锁屏时钟。
+ * 独立作用域：仅按分钟对齐刷新，不触发整块锁屏重组。
+ */
 @Composable
-private fun LockScreenHeader(modifier: Modifier = Modifier) {
+private fun LockScreenHeader(
+    backdrop: Backdrop,
+    modifier: Modifier = Modifier,
+) {
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -439,51 +505,251 @@ private fun LockScreenHeader(modifier: Modifier = Modifier) {
         }
     }
 
-    val timeText = remember(now.hour, now.minute) { now.format(LOCK_SCREEN_TIME_FORMATTER) }
+    val timeText = remember(now.hour, now.minute) { now.format(BITCHORD_CLOCK_TIME_FORMATTER) }
     val dateHeaderText = remember(now.year, now.monthValue, now.dayOfMonth) {
-        formatLockScreenDateHeader(now)
+        formatBitChordLockScreenDate(now)
     }
 
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            text = timeText,
-            color = Color.White,
-            fontSize = 21.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            softWrap = false,
-            style = TextStyle(
-                fontFeatureSettings = "tnum",
-                shadow = CLOCK_TEXT_SHADOW,
-            ),
-        )
-        Spacer(Modifier.width(12.dp))
-        Text(
             text = dateHeaderText,
-            color = Color.White.copy(alpha = 0.96f),
-            fontSize = 18.sp,
-            fontWeight = FontWeight.SemiBold,
+            style = TextStyle(
+                color = Color.White.copy(alpha = 0.92f),
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.4.sp,
+                shadow = Shadow(
+                    color = Color.Black.copy(alpha = 0.34f),
+                    offset = Offset(0f, 2f),
+                    blurRadius = 10f,
+                ),
+            ),
+            textAlign = TextAlign.Center,
             maxLines = 1,
-            softWrap = false,
             overflow = TextOverflow.Ellipsis,
-            style = TextStyle(shadow = CLOCK_TEXT_SHADOW),
+        )
+        Spacer(Modifier.height(2.dp))
+        GlassClockText(
+            text = timeText,
+            backdrop = backdrop,
+            fontSize = 102.sp,
         )
     }
 }
 
-/** Apple Music Liquid Glass control card matching iOS lock screen layout. */
+/**
+ * iOS 26 液态玻璃时钟字形：将时钟文字转为真实矢量字形 Path，
+ * 对字形内部采样背景毛玻璃折射，并叠加顶部高光内描边与柔和投影。
+ */
+@Composable
+private fun GlassClockText(
+    text: String,
+    backdrop: Backdrop,
+    fontSize: TextUnit,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val textSizePx = with(density) { fontSize.toPx() }
+    val padPx = with(density) { 8.dp.toPx() }
+    val rimStrokePx = with(density) { 2.4.dp.toPx() }
+    val shadowOffsetY = with(density) { 4.dp.toPx() }
+
+    val glyphGeometry = remember(text, textSizePx, padPx) {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = textSizePx
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            letterSpacing = -0.02f
+        }
+        val androidPath = android.graphics.Path()
+        paint.getTextPath(text, 0, text.length, 0f, 0f, androidPath)
+        val bounds = AndroidRect()
+        paint.getTextBounds(text, 0, text.length, bounds)
+
+        val widthPx = (bounds.width().toFloat() + padPx * 2f).coerceAtLeast(1f)
+        val heightPx = (bounds.height().toFloat() + padPx * 2f).coerceAtLeast(1f)
+
+        androidPath.offset(padPx - bounds.left.toFloat(), padPx - bounds.top.toFloat())
+        val composePath = androidPath.asComposePath()
+        val shape = GenericShape { _, _ -> addPath(composePath) }
+        GlassGlyphGeometry(
+            path = composePath,
+            shape = shape,
+            widthDp = with(density) { widthPx.toDp() },
+            heightDp = with(density) { heightPx.toDp() },
+        )
+    }
+
+    Box(
+        modifier = modifier.size(glyphGeometry.widthDp, glyphGeometry.heightDp),
+    ) {
+        // Soft drop shadow behind the glass numerals for contrast on bright covers.
+        Canvas(Modifier.fillMaxSize()) {
+            translate(top = shadowOffsetY) {
+                drawPath(
+                    path = glyphGeometry.path,
+                    color = Color.Black.copy(alpha = 0.28f),
+                )
+            }
+        }
+        // Frosted liquid-glass backdrop clipped strictly to the numeral glyph outlines.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBackdrop(
+                    backdrop = backdrop,
+                    shape = { glyphGeometry.shape },
+                    effects = {
+                        blur(14.dp.toPx())
+                        lens(
+                            refractionHeight = 14.dp.toPx(),
+                            refractionAmount = 22.dp.toPx(),
+                            chromaticAberration = false,
+                        )
+                    },
+                    onDrawSurface = {
+                        drawRect(brush = GLASS_CLOCK_FILL_BRUSH)
+                    },
+                ),
+        )
+        // Specular inner rim highlight along glyph contours.
+        Canvas(Modifier.fillMaxSize()) {
+            clipPath(glyphGeometry.path) {
+                drawPath(
+                    path = glyphGeometry.path,
+                    brush = GLASS_CLOCK_RIM_BRUSH,
+                    style = Stroke(width = rimStrokePx),
+                )
+            }
+        }
+    }
+}
+
+private data class GlassGlyphGeometry(
+    val path: Path,
+    val shape: GenericShape,
+    val widthDp: Dp,
+    val heightDp: Dp,
+)
+
+/** 锁屏实时歌词浮层（点击卡片右下角歌词按钮切换）。 */
+@Composable
+private fun LockScreenLyricsOverlay(
+    player: Player,
+    musicService: MusicService,
+    metadata: MediaMetadata?,
+    isPlaying: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val lyricData by musicService.lyricManager.lyricData.collectAsState()
+    LaunchedEffect(metadata?.mediaId) {
+        val current = metadata ?: return@LaunchedEffect
+        if (musicService.lyricManager.songId != current.lyricStorageKey()) {
+            musicService.lyricManager.loadLyrics(current)
+        }
+    }
+
+    val lines = remember(metadata?.mediaId, lyricData) {
+        val current = metadata ?: return@remember emptyList()
+        if (musicService.lyricManager.songId != current.lyricStorageKey()) return@remember emptyList()
+        current.toSystemLyricSong(lyricData).lyrics.orEmpty().filter { !it.text.isNullOrBlank() }
+    }
+
+    var currentIndex by remember(lines) { mutableIntStateOf(-1) }
+    LaunchedEffect(player, lines, isPlaying) {
+        if (lines.isEmpty()) {
+            currentIndex = -1
+            return@LaunchedEffect
+        }
+        while (true) {
+            val pos = player.currentPosition.coerceAtLeast(0L)
+            val idx = lines.indexOfLast { pos >= it.begin }
+            if (idx != currentIndex) currentIndex = idx
+            if (!isPlaying) break
+            delay(180L)
+        }
+    }
+
+    val listState = rememberLazyListState()
+    LaunchedEffect(currentIndex) {
+        if (currentIndex >= 0) {
+            listState.animateScrollToItem((currentIndex - 1).coerceAtLeast(0))
+        }
+    }
+
+    if (lines.isEmpty()) {
+        Box(modifier, contentAlignment = Alignment.Center) {
+            Text(
+                text = "暂无歌词",
+                color = Color.White.copy(alpha = 0.56f),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+        return
+    }
+
+    LazyColumn(
+        state = listState,
+        modifier = modifier
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                drawRect(brush = LYRICS_VERTICAL_FADE_BRUSH, blendMode = BlendMode.DstIn)
+            },
+        contentPadding = PaddingValues(vertical = 48.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        itemsIndexed(lines) { index, line ->
+            val active = index == currentIndex
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { player.seekTo(line.begin.coerceAtLeast(0L)) }
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = line.text.orEmpty(),
+                    color = if (active) Color.White else Color.White.copy(alpha = 0.42f),
+                    fontSize = if (active) 20.sp else 16.sp,
+                    lineHeight = if (active) 26.sp else 22.sp,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                )
+                if (!line.translation.isNullOrBlank()) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = line.translation.orEmpty(),
+                        color = if (active) Color.White.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.30f),
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** BitChord 风格底部液态玻璃媒体控制卡片（居中歌名/歌手 + 进度条 + 五键控制栏）。 */
 @Composable
 private fun LockScreenControlCard(
     player: Player,
     metadata: MediaMetadata?,
     isPlaying: Boolean,
+    isBuffering: Boolean,
+    isLiked: Boolean,
+    lyricsActive: Boolean,
     backdrop: Backdrop,
+    onToggleLike: () -> Unit,
+    onToggleLyrics: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -492,282 +758,121 @@ private fun LockScreenControlCard(
                 backdrop = backdrop,
                 shape = { CARD_SHAPE },
                 effects = {
-                    blur(26.dp.toPx())
+                    blur(28.dp.toPx())
                     lens(
-                        refractionHeight = 14.dp.toPx(),
-                        refractionAmount = 22.dp.toPx(),
-                        depthEffect = true,
+                        refractionHeight = 16.dp.toPx(),
+                        refractionAmount = 32.dp.toPx(),
+                        chromaticAberration = false,
                     )
                 },
-                highlight = null,
-                shadow = null,
                 onDrawSurface = {
-                    drawRect(Color.White.copy(alpha = 0.16f))
-                    drawRect(Color.Black.copy(alpha = 0.10f))
+                    drawRect(Color(0xFF141418).copy(alpha = 0.34f))
                 },
             )
-            .border(0.8.dp, GLASS_RIM_BRUSH, CARD_SHAPE)
-            .padding(horizontal = 20.dp, vertical = 16.dp),
+            .border(0.75.dp, GLASS_RIM_BRUSH, CARD_SHAPE)
+            .padding(horizontal = 22.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(
+        Text(
+            text = metadata?.title?.ifBlank { "未在播放" } ?: "未在播放",
+            color = Color.White,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    text = metadata?.title.orEmpty(),
-                    color = Color.White,
-                    fontSize = 17.sp,
-                    lineHeight = 22.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = metadata?.artists?.joinToString(" / ") { it.name }.orEmpty(),
-                    color = Color.White.copy(alpha = 0.72f),
-                    fontSize = 15.sp,
-                    lineHeight = 19.sp,
-                    fontWeight = FontWeight.Normal,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                )
-            }
-            LockScreenWaveform(
-                isPlaying = isPlaying,
-                modifier = Modifier.align(Alignment.CenterEnd),
-            )
-        }
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = metadata?.artists?.joinToString(" / ") { it.name }.orEmpty(),
+            color = Color.White.copy(alpha = 0.62f),
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Normal,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth(),
+        )
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(16.dp))
 
-        LockScreenProgressRow(player = player)
+        LockScreenProgressRow(player = player, isPlaying = isPlaying)
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(18.dp))
 
+        // BitChord 5-button control row: Star | Prev | Play/Pause/Spinner | Next | Lyrics
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp),
+                .padding(horizontal = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
-            LockScreenButton("backward.fill", iconSize = 28.dp, touchSize = 48.dp) {
-                player.seekToPrevious()
-            }
-            LockScreenButton(
-                systemName = if (isPlaying) "pause.fill" else "play.fill",
-                iconSize = 36.dp,
-                touchSize = 54.dp,
-            ) {
-                player.togglePlayPause()
-            }
-            LockScreenButton("forward.fill", iconSize = 28.dp, touchSize = 48.dp) {
-                player.seekToNext()
-            }
-        }
-    }
-}
-
-/**
- * 进度条。进度状态留在这一层：每 500ms 只重组这块，不再带着整块玻璃卡片重绘。
- */
-@Composable
-private fun LockScreenProgressRow(player: Player) {
-    var positionMs by remember { mutableLongStateOf(player.currentPosition) }
-    var isPlaying by remember { mutableStateOf(player.isPlaying) }
-    var scrubFraction by remember { mutableStateOf<Float?>(null) }
-
-    DisposableEffect(player) {
-        val listener = object : Player.Listener {
-            override fun onIsPlayingChanged(playing: Boolean) {
-                isPlaying = playing
-            }
-        }
-        player.addListener(listener)
-        onDispose { player.removeListener(listener) }
-    }
-
-    LaunchedEffect(player, isPlaying) {
-        while (true) {
-            positionMs = player.currentPosition
-            delay(if (isPlaying) 500 else 1_000)
-        }
-    }
-
-    val durationMs = player.duration.coerceAtLeast(1L)
-    val fraction = scrubFraction ?: (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
-    val elapsedMs = (fraction * durationMs).toLong()
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = formatTime(elapsedMs),
-            color = Color.White.copy(alpha = 0.76f),
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            style = TextStyle(fontFeatureSettings = "tnum"),
-        )
-        LockScreenProgressBar(
-            fraction = fraction,
-            onScrub = { scrubFraction = it },
-            onScrubFinished = { target ->
-                player.seekTo((target * durationMs).toLong())
-                scrubFraction = null
-            },
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 10.dp),
-        )
-        Text(
-            text = "-" + formatTime((durationMs - elapsedMs).coerceAtLeast(0L)),
-            color = Color.White.copy(alpha = 0.76f),
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            style = TextStyle(fontFeatureSettings = "tnum"),
-        )
-    }
-}
-
-@Composable
-private fun LockScreenProgressBar(
-    fraction: Float,
-    onScrub: (Float) -> Unit,
-    onScrubFinished: (Float) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var dragFraction by remember { mutableFloatStateOf(fraction) }
-    Box(
-        modifier = modifier
-            .height(24.dp)
-            .pointerInput(Unit) {
-                detectTapGestures { offset ->
-                    val target = (offset.x / size.width.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
-                    onScrubFinished(target)
-                }
-            }
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures(
-                    onDragStart = { offset ->
-                        val target = (offset.x / size.width.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
-                        dragFraction = target
-                        onScrub(target)
-                    },
-                    onHorizontalDrag = { change, _ ->
-                        change.consume()
-                        val target = (change.position.x / size.width.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
-                        dragFraction = target
-                        onScrub(target)
-                    },
-                    onDragEnd = { onScrubFinished(dragFraction) },
-                    onDragCancel = { onScrubFinished(dragFraction) },
-                )
-            },
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(6.dp)
-                .clip(Capsule())
-                .background(Color.White.copy(alpha = 0.26f)),
-        ) {
+            LockScreenActionIcon(
+                systemName = if (isLiked) "star.fill" else "star",
+                size = 22.dp,
+                tint = if (isLiked) Color.White else Color.White.copy(alpha = 0.80f),
+                onClick = onToggleLike,
+            )
+            LockScreenActionIcon(
+                systemName = "backward.fill",
+                size = 26.dp,
+                tint = Color.White,
+                onClick = { player.seekToPrevious() },
+            )
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(fraction.coerceIn(0f, 1f))
-                    .fillMaxHeight()
-                    .clip(Capsule())
-                    .background(Color.White.copy(alpha = 0.94f)),
-            )
-        }
-    }
-}
-
-@Composable
-private fun LockScreenWaveform(
-    isPlaying: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    // 相位只在绘制阶段读取：动画每帧只重画 6 根柱子，不再重组 6 条 Modifier 链、也不触发布局。
-    val transition = if (isPlaying) rememberInfiniteTransition(label = "lockscreen-waveform") else null
-    val phase = transition?.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "waveform-phase",
-    )
-    val barColor = Color.White.copy(alpha = 0.68f)
-    Canvas(modifier = modifier.size(width = 22.dp, height = 16.dp)) {
-        val barWidth = 2.dp.toPx()
-        val gap = 2.dp.toPx()
-        val progress = phase?.value ?: 0.35f
-        VALID_WAVEFORM_HEIGHTS.forEachIndexed { index, base ->
-            val factor = if (isPlaying) {
-                val wave = if (index % 2 == 0) progress else 1f - progress
-                0.55f + 0.55f * wave
-            } else {
-                0.65f
+                    .size(48.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { player.togglePlayPause() },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isBuffering) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        strokeWidth = 2.6.dp,
+                        modifier = Modifier.size(28.dp),
+                    )
+                } else {
+                    SfIcon(
+                        systemName = if (isPlaying) "pause.fill" else "play.fill",
+                        contentDescription = null,
+                        tint = Color.White,
+                        size = 34.dp,
+                        weight = FontWeight.SemiBold,
+                    )
+                }
             }
-            val barHeight = (base * factor).coerceIn(3f, 16f).dp.toPx()
-            drawRoundRect(
-                color = barColor,
-                topLeft = Offset(index * (barWidth + gap), (size.height - barHeight) / 2f),
-                size = Size(barWidth, barHeight),
-                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),
+            LockScreenActionIcon(
+                systemName = "forward.fill",
+                size = 26.dp,
+                tint = Color.White,
+                onClick = { player.seekToNext() },
+            )
+            LockScreenActionIcon(
+                systemName = if (lyricsActive) "quote.bubble.fill" else "quote.bubble",
+                size = 22.dp,
+                tint = if (lyricsActive) Color.White else Color.White.copy(alpha = 0.80f),
+                onClick = onToggleLyrics,
             )
         }
     }
 }
 
-private val VALID_WAVEFORM_HEIGHTS = listOf(5f, 10f, 14f, 11f, 6f, 4f)
-
 @Composable
-private fun LockScreenCircleButton(
+private fun LockScreenActionIcon(
     systemName: String,
-    backdrop: Backdrop,
-    active: Boolean,
+    size: Dp,
+    tint: Color,
     onClick: () -> Unit,
 ) {
     Box(
         modifier = Modifier
-            .size(56.dp)
-            .drawBackdrop(
-                backdrop = backdrop,
-                shape = { CircleShape },
-                effects = {
-                    blur(22.dp.toPx())
-                    lens(
-                        refractionHeight = 10.dp.toPx(),
-                        refractionAmount = 16.dp.toPx(),
-                        depthEffect = true,
-                    )
-                },
-                highlight = null,
-                shadow = null,
-                onDrawSurface = {
-                    if (active) {
-                        drawRect(Color.White.copy(alpha = 0.88f))
-                    } else {
-                        drawRect(Color.White.copy(alpha = 0.18f))
-                        drawRect(Color.Black.copy(alpha = 0.10f))
-                    }
-                },
-            )
-            .border(0.8.dp, GLASS_RIM_BRUSH, CircleShape)
+            .size(44.dp)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -778,22 +883,156 @@ private fun LockScreenCircleButton(
         SfIcon(
             systemName = systemName,
             contentDescription = null,
-            tint = if (active) Color.Black.copy(alpha = 0.86f) else Color.White,
-            size = 24.dp,
+            tint = tint,
+            size = size,
+            weight = FontWeight.SemiBold,
+        )
+    }
+}
+
+/** 进度条独立成子作用域：只有它在每秒刷新，避免把外面的玻璃卡片也带进去重组。 */
+@Composable
+private fun LockScreenProgressRow(
+    player: Player,
+    isPlaying: Boolean,
+) {
+    var position by remember(player) { mutableLongStateOf(player.currentPosition.coerceAtLeast(0L)) }
+    var duration by remember(player) { mutableLongStateOf(player.duration.coerceAtLeast(0L)) }
+    var scrubbing by remember { mutableStateOf(false) }
+    var scrubFraction by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(player, isPlaying) {
+        position = player.currentPosition.coerceAtLeast(0L)
+        duration = player.duration.coerceAtLeast(0L)
+        while (isPlaying) {
+            delay(500)
+            if (!scrubbing) {
+                position = player.currentPosition.coerceAtLeast(0L)
+                duration = player.duration.coerceAtLeast(0L)
+            }
+        }
+    }
+
+    val liveFraction = if (duration > 0L) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+    val shownFraction = if (scrubbing) scrubFraction else liveFraction
+    val shownPosition = if (scrubbing) (scrubFraction * duration).toLong() else position
+    val remaining = (duration - shownPosition).coerceAtLeast(0L)
+    val trackHeight by animateFloatAsState(
+        targetValue = if (scrubbing) 8f else 5f,
+        animationSpec = tween(160),
+        label = "lock-progress-height",
+    )
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = formatDuration(shownPosition),
+            color = Color.White.copy(alpha = 0.62f),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.width(38.dp),
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(24.dp)
+                .padding(horizontal = 6.dp)
+                .pointerInput(duration) {
+                    detectTapGestures { offset ->
+                        if (duration <= 0L || size.width <= 0) return@detectTapGestures
+                        val fraction = (offset.x / size.width).coerceIn(0f, 1f)
+                        val target = (fraction * duration).toLong()
+                        position = target
+                        player.seekTo(target)
+                    }
+                }
+                .pointerInput(duration) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            if (duration <= 0L || size.width <= 0) return@detectHorizontalDragGestures
+                            scrubbing = true
+                            scrubFraction = (offset.x / size.width).coerceIn(0f, 1f)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            if (!scrubbing || size.width <= 0) return@detectHorizontalDragGestures
+                            change.consume()
+                            scrubFraction = (change.position.x / size.width).coerceIn(0f, 1f)
+                        },
+                        onDragEnd = {
+                            if (!scrubbing) return@detectHorizontalDragGestures
+                            val target = (scrubFraction * duration).toLong()
+                            position = target
+                            player.seekTo(target)
+                            scrubbing = false
+                        },
+                        onDragCancel = { scrubbing = false },
+                    )
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(Modifier.fillMaxWidth().height(10.dp)) {
+                val h = trackHeight.dp.toPx()
+                val top = (size.height - h) / 2f
+                val corner = CornerRadius(h / 2f, h / 2f)
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.24f),
+                    topLeft = Offset(0f, top),
+                    size = Size(size.width, h),
+                    cornerRadius = corner,
+                )
+                val fillWidth = (size.width * shownFraction).coerceIn(0f, size.width)
+                if (fillWidth > 0f) {
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.88f),
+                        topLeft = Offset(0f, top),
+                        size = Size(fillWidth, h),
+                        cornerRadius = corner,
+                    )
+                }
+            }
+        }
+        Text(
+            text = "-${formatDuration(remaining)}",
+            color = Color.White.copy(alpha = 0.62f),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.End,
+            modifier = Modifier.width(42.dp),
         )
     }
 }
 
 @Composable
-private fun LockScreenButton(
+private fun LockScreenCircleButton(
     systemName: String,
-    iconSize: Dp,
-    touchSize: Dp,
+    backdrop: Backdrop,
+    active: Boolean,
     onClick: () -> Unit,
 ) {
     Box(
         modifier = Modifier
-            .size(touchSize)
+            .size(52.dp)
+            .drawBackdrop(
+                backdrop = backdrop,
+                shape = { CircleShape },
+                effects = {
+                    blur(22.dp.toPx())
+                    lens(
+                        refractionHeight = 12.dp.toPx(),
+                        refractionAmount = 22.dp.toPx(),
+                        chromaticAberration = false,
+                    )
+                },
+                onDrawSurface = {
+                    drawRect(
+                        if (active) Color.White.copy(alpha = 0.88f)
+                        else Color(0xFF141418).copy(alpha = 0.34f),
+                    )
+                },
+            )
+            .border(0.75.dp, GLASS_RIM_BRUSH, CircleShape)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -801,21 +1040,46 @@ private fun LockScreenButton(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        SfIcon(systemName = systemName, contentDescription = null, tint = Color.White, size = iconSize)
+        SfIcon(
+            systemName = systemName,
+            contentDescription = null,
+            tint = if (active) Color.Black else Color.White.copy(alpha = 0.90f),
+            size = 21.dp,
+            weight = FontWeight.Medium,
+        )
     }
 }
 
-private fun formatTime(ms: Long): String {
-    val totalSeconds = (ms / 1000).coerceAtLeast(0)
-    val seconds = (totalSeconds % 60).toString().padStart(2, '0')
-    return "${totalSeconds / 60}:$seconds"
+private fun formatDuration(ms: Long): String {
+    val totalSeconds = (ms / 1000L).coerceAtLeast(0L)
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    return "%d:%02d".format(minutes, seconds)
 }
 
-private val HEAVENLY_STEMS = charArrayOf('甲', '乙', '丙', '丁', '戊', '己', '庚', '辛', '壬', '癸')
-private val EARTHLY_BRANCHES = charArrayOf('子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥')
+private fun findFlashCameraId(cameraManager: CameraManager?): String? {
+    cameraManager ?: return null
+    return runCatching {
+        cameraManager.cameraIdList.firstOrNull { id ->
+            val c = cameraManager.getCameraCharacteristics(id)
+            c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
+                c.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+        } ?: cameraManager.cameraIdList.firstOrNull { id ->
+            cameraManager.getCameraCharacteristics(id)
+                .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+        }
+    }.getOrNull()
+}
+
+private val BITCHORD_CLOCK_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("H:mm")
+private val LOCK_SCREEN_ENGLISH_DATE_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("MMM d, EEE", Locale.US)
+private val BITCHORD_ENGLISH_DATE_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US)
+
+private val CHINESE_WEEKDAY_NAMES = arrayOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 private val LUNAR_MONTH_NAMES = arrayOf(
-    "正月", "二月", "三月", "四月", "五月", "六月",
-    "七月", "八月", "九月", "十月", "十一月", "腊月",
+    "正", "二", "三", "四", "五", "六", "七", "八", "九", "十", "冬", "腊",
 )
 private val LUNAR_DAY_NAMES = arrayOf(
     "初一", "初二", "初三", "初四", "初五", "初六", "初七", "初八", "初九", "初十",
@@ -823,145 +1087,98 @@ private val LUNAR_DAY_NAMES = arrayOf(
     "廿一", "廿二", "廿三", "廿四", "廿五", "廿六", "廿七", "廿八", "廿九", "三十",
 )
 
-internal fun formatChineseWeekdayShort(dayOfWeek: java.time.DayOfWeek): String = when (dayOfWeek) {
-    java.time.DayOfWeek.MONDAY -> "周一"
-    java.time.DayOfWeek.TUESDAY -> "周二"
-    java.time.DayOfWeek.WEDNESDAY -> "周三"
-    java.time.DayOfWeek.THURSDAY -> "周四"
-    java.time.DayOfWeek.FRIDAY -> "周五"
-    java.time.DayOfWeek.SATURDAY -> "周六"
-    java.time.DayOfWeek.SUNDAY -> "周日"
+internal fun formatBitChordLockScreenDate(
+    dateTime: LocalDateTime,
+    locale: Locale = Locale.getDefault(),
+): String = if (locale.language.equals("zh", ignoreCase = true)) {
+    val weekday = formatChineseWeekdayShort(dateTime.dayOfWeek.value)
+    "${dateTime.monthValue}月${dateTime.dayOfMonth}日$weekday"
+} else {
+    dateTime.format(BITCHORD_ENGLISH_DATE_FORMATTER.withLocale(locale))
 }
 
+internal fun formatChineseWeekdayShort(dayOfWeekValue: Int): String =
+    CHINESE_WEEKDAY_NAMES[(dayOfWeekValue - 1).coerceIn(0, CHINESE_WEEKDAY_NAMES.lastIndex)]
+
 internal fun formatChineseLunarPart(
-    cycleYear: Int,
-    monthZeroBased: Int,
+    month: Int,
     dayOfMonth: Int,
     isLeapMonth: Boolean,
 ): String {
-    val idx = (cycleYear - 1).mod(60)
-    val ganzhi = "${HEAVENLY_STEMS[idx % 10]}${EARTHLY_BRANCHES[idx % 12]}年"
+    val monthName = LUNAR_MONTH_NAMES[month.coerceIn(0, LUNAR_MONTH_NAMES.lastIndex)]
+    val dayName = LUNAR_DAY_NAMES[(dayOfMonth - 1).coerceIn(0, LUNAR_DAY_NAMES.lastIndex)]
     val leapPrefix = if (isLeapMonth) "闰" else ""
-    val monthText = LUNAR_MONTH_NAMES[monthZeroBased.coerceIn(0, 11)]
-    val dayText = LUNAR_DAY_NAMES[(dayOfMonth - 1).coerceIn(0, 29)]
-    return "$ganzhi$leapPrefix$monthText$dayText"
+    return "${leapPrefix}${monthName}月$dayName"
 }
 
 internal fun formatLockScreenDateHeader(
-    now: LocalDateTime,
+    dateTime: LocalDateTime,
     locale: Locale = Locale.getDefault(),
+    zoneId: ZoneId = ZoneId.systemDefault(),
 ): String {
-    if (locale.language != "zh") {
-        return now.format(LOCK_SCREEN_FALLBACK_DATE_FORMATTER)
+    if (!locale.language.equals("zh", ignoreCase = true)) {
+        return "${dateTime.format(LOCK_SCREEN_ENGLISH_DATE_FORMATTER.withLocale(locale))} · ${dateTime.year}"
     }
-    val weekday = formatChineseWeekdayShort(now.dayOfWeek)
+    val weekday = formatChineseWeekdayShort(dateTime.dayOfWeek.value)
     val lunarPart = runCatching {
-        val epochMillis = now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        val cal = ChineseCalendar(java.util.Date(epochMillis))
+        val lunar = ChineseCalendar().apply {
+            timeInMillis = dateTime.atZone(zoneId).toInstant().toEpochMilli()
+        }
         formatChineseLunarPart(
-            cycleYear = cal.get(ChineseCalendar.YEAR),
-            monthZeroBased = cal.get(ChineseCalendar.MONTH),
-            dayOfMonth = cal.get(ChineseCalendar.DAY_OF_MONTH),
-            isLeapMonth = cal.get(ChineseCalendar.IS_LEAP_MONTH) == 1,
+            month = lunar.get(ChineseCalendar.MONTH),
+            dayOfMonth = lunar.get(ChineseCalendar.DAY_OF_MONTH),
+            isLeapMonth = lunar.get(ChineseCalendar.IS_LEAP_MONTH) != 0,
         )
     }.getOrNull()
-    return if (lunarPart != null) {
-        "${now.monthValue}月${now.dayOfMonth}日$weekday · $lunarPart"
-    } else {
-        "${now.year}年${now.monthValue}月${now.dayOfMonth}日$weekday"
-    }
+    val solarPart = "${dateTime.monthValue}月${dateTime.dayOfMonth}日 $weekday"
+    return if (lunarPart != null) "$solarPart · $lunarPart" else solarPart
 }
 
-private fun findFlashCameraId(cameraManager: CameraManager?): String? {
-    val manager = cameraManager ?: return null
-    var fallbackId: String? = null
-    for (id in runCatching { manager.cameraIdList }.getOrNull().orEmpty()) {
-        val chars = runCatching { manager.getCameraCharacteristics(id) }.getOrNull() ?: continue
-        val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-        if (!hasFlash) continue
-        if (chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK) {
-            return id
-        }
-        if (fallbackId == null) fallbackId = id
-    }
-    return fallbackId
-}
+private val CARD_SHAPE = ContinuousRoundedRectangle(30.dp)
 
-private val OEM_CAMERA_PACKAGES = listOf(
-    "com.android.camera",
-    "com.miui.camera",
-    "com.oplus.camera",
-    "com.oppo.camera",
-    "com.vivo.camera",
-    "com.huawei.camera",
-    "com.sec.android.app.camera",
-    "com.google.android.GoogleCamera",
+/** Smootherstep top & bottom fade matching BitChord's ART_TOP_FADE_FRACTION (0.20) & ART_FADE_FRACTION (0.42). */
+private val HERO_ARTWORK_EDGE_FADE_BRUSH = Brush.verticalGradient(
+    0.00f to Color.Transparent,
+    0.05f to Color.Black.copy(alpha = 0.16f),
+    0.11f to Color.Black.copy(alpha = 0.56f),
+    0.16f to Color.Black.copy(alpha = 0.88f),
+    0.20f to Color.Black,
+    0.58f to Color.Black,
+    0.66f to Color.Black.copy(alpha = 0.90f),
+    0.75f to Color.Black.copy(alpha = 0.62f),
+    0.84f to Color.Black.copy(alpha = 0.28f),
+    0.93f to Color.Black.copy(alpha = 0.06f),
+    1.00f to Color.Transparent,
 )
 
-private fun resolveCameraIntent(context: Context, preferSecure: Boolean): Intent? {
-    val pm = context.packageManager
-    val actions = if (preferSecure) {
-        listOf(
-            MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE,
-            MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA,
-        )
-    } else {
-        listOf(
-            MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA,
-            MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE,
-        )
-    }
-    for (action in actions) {
-        val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        if (pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY) != null) {
-            return intent
-        }
-    }
-    for (pkg in OEM_CAMERA_PACKAGES) {
-        val launch = pm.getLaunchIntentForPackage(pkg) ?: continue
-        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        return launch
-    }
-    val capture = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-    return capture.takeIf { pm.resolveActivity(it, PackageManager.MATCH_DEFAULT_ONLY) != null }
-}
+private val LYRICS_VERTICAL_FADE_BRUSH = Brush.verticalGradient(
+    0.00f to Color.Transparent,
+    0.14f to Color.Black,
+    0.86f to Color.Black,
+    1.00f to Color.Transparent,
+)
 
-private fun launchSystemCamera(activity: ComponentActivity) {
-    val keyguard = activity.getSystemService(KeyguardManager::class.java)
-    val isLocked = keyguard?.isKeyguardLocked == true
+private val LOCK_SCREEN_SCRIM_BRUSH = Brush.verticalGradient(
+    0.00f to Color.Black.copy(alpha = 0.28f),
+    0.24f to Color.Transparent,
+    0.60f to Color.Transparent,
+    1.00f to Color.Black.copy(alpha = 0.52f),
+)
 
-    // 1. Over lock screen, launch Android's official secure camera action directly so
-    //    MIUI / HyperOS / Pixel / Samsung / OPPO / vivo cameras open immediately without unlocking.
-    if (isLocked) {
-        val secureIntent = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        if (runCatching { activity.startActivity(secureIntent) }.isSuccess) return
-    }
+private val GLASS_CLOCK_FILL_BRUSH = Brush.verticalGradient(
+    0.00f to Color.White.copy(alpha = 0.36f),
+    0.48f to Color.White.copy(alpha = 0.20f),
+    1.00f to Color.White.copy(alpha = 0.30f),
+)
 
-    // 2. Try resolved camera intent directly when unlocked (or if secure action wasn't handled).
-    val directIntent = resolveCameraIntent(activity, preferSecure = isLocked)
-    if (!isLocked && directIntent != null) {
-        if (runCatching { activity.startActivity(directIntent) }.isSuccess) return
-    }
+private val GLASS_CLOCK_RIM_BRUSH = Brush.verticalGradient(
+    0.00f to Color.White.copy(alpha = 0.66f),
+    0.45f to Color.White.copy(alpha = 0.20f),
+    1.00f to Color.White.copy(alpha = 0.44f),
+)
 
-    // 3. When locked and no secure camera handled the intent, request keyguard dismiss then open camera.
-    if (isLocked && keyguard != null) {
-        val fallbackIntent = directIntent ?: Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        keyguard.requestDismissKeyguard(activity, null)
-        runCatching { activity.startActivity(fallbackIntent) }
-        return
-    }
-
-    // 4. Last-resort direct launch without PackageManager resolution gate.
-    val lastResort = listOf(
-        MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA,
-        MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE,
-        MediaStore.ACTION_IMAGE_CAPTURE,
-    )
-    for (action in lastResort) {
-        val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        if (runCatching { activity.startActivity(intent) }.isSuccess) return
-    }
-}
+private val GLASS_RIM_BRUSH = Brush.verticalGradient(
+    0.00f to Color.White.copy(alpha = 0.38f),
+    0.45f to Color.White.copy(alpha = 0.14f),
+    1.00f to Color.White.copy(alpha = 0.24f),
+)
