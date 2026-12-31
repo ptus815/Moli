@@ -1,0 +1,30 @@
+Instant tab switch for Glasmio's retained tabs.
+
+GlasmioNavDisplay fades the incoming retained tab in with a MediumLow spring, so for the whole
+segment (~300 ms) both heavy pages stay drawn and the glass backdrop is re-recorded every frame.
+Moli asks for EnterTransition.None on tab switches (MainActivity.homeAlphaTransition) because
+that reads as stutter, but this spring overrode it. With the patch the incoming tab snaps to full
+opacity while switching; the outgoing tab is dropped on the next frame as usual.
+
+Apply from the Glasmio checkout root:  git apply glasmio-instant-tab-switch.patch
+diff --git a/glasmio-scaffold/src/main/java/io/github/neoruaa/glasmio/scaffold/navigation/GlasmioNavDisplay.kt b/glasmio-scaffold/src/main/java/io/github/neoruaa/glasmio/scaffold/navigation/GlasmioNavDisplay.kt
+index 424de09..4607a16 100644
+--- a/glasmio-scaffold/src/main/java/io/github/neoruaa/glasmio/scaffold/navigation/GlasmioNavDisplay.kt
++++ b/glasmio-scaffold/src/main/java/io/github/neoruaa/glasmio/scaffold/navigation/GlasmioNavDisplay.kt
+@@ -722,7 +722,15 @@ fun <T : Any> GlasmioNavDisplay(
+                         val active = tabTransition.active(tabKey)
+                         fun depth(): Float = tabTransition.depth(tabKey) { presentedProgress() }
+                         val tabAlphaState = transition.animateFloat(
+-                            transitionSpec = { spring(stiffness = Spring.StiffnessMediumLow) },
++                            // Tab switches are instant (the host already asks for EnterTransition.None):
++                            // a spring here keeps both heavy pages drawn and re-records the glass
++                            // backdrop on every frame of the segment, which reads as stutter on each tap.
++                            // The outgoing tab stays mounted for that one frame so a not-yet-ticked
++                            // snap can never show an empty frame.
++                            transitionSpec = {
++                                if (tabTransition.switching) androidx.compose.animation.core.snap()
++                                else spring(stiffness = Spring.StiffnessMediumLow)
++                            },
+                             label = "retainedTabAlpha",
+                         ) { state ->
+                             if (state.entries.last().contentKey == tabKey) 1f else 0f
