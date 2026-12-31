@@ -76,7 +76,7 @@ class VersionUpdateCheckerTest {
 
         assertEquals("beta #35.1", result.latestTag)
         assertEquals("beta #34.1", result.currentBuildLabel)
-        assertEquals("https://github.com/MeiloX/MeiloX/actions/runs/1035#artifacts", result.releaseUrl)
+        assertEquals("https://github.com/ptus815/Moli/actions/runs/1035#artifacts", result.releaseUrl)
         assertTrue(result.isBeta)
         assertEquals(2, requests.size)
         assertTrue(requests.first().contains("/workflows/main.yml/runs?branch=main&status=success"))
@@ -89,7 +89,7 @@ class VersionUpdateCheckerTest {
         val result = checkBeta(
             number = 136,
             runs = runs(run(137), run(136)),
-            artifacts = mapOf(137L to artifacts(artifact(137, name = "MeiloX-1.55.1-137.1.apk"))),
+            artifacts = mapOf(137L to artifacts(artifact(137, name = "Moli-1.55.1-137.1.apk"))),
             requests = requests,
         ) as VersionUpdateResult.UpdateAvailable
 
@@ -100,7 +100,7 @@ class VersionUpdateCheckerTest {
 
     @Test
     fun artifactNamesRemainCompatibleWithArchivedAndDirectUploads() = runBlocking {
-        for (name in listOf("MeiloX-1.54.6-35", "MeiloX-1.54.6-35.1", "MeiloX-1.54.6-35.1.apk")) {
+        for (name in listOf("Moli-1.54.6-35", "Moli-1.54.6-35.1", "Moli-1.54.6-35.1.apk")) {
             val result = checkBeta(
                 number = 34,
                 runs = runs(run(35)),
@@ -252,10 +252,10 @@ class VersionUpdateCheckerTest {
             artifact(35, repositoryId = 7),
             artifact(35, size = 0),
             artifact(35, attempt = 2),
-            artifact(35, name = "MeiloX-not-a-version-35.1"),
-            artifact(35, name = "MeiloX-not-a-version-35.1.apk"),
-            artifact(35, name = "MeiloX-1.54.6-35.1.apk.zip"),
-            artifact(35, name = "MeiloX-1.54.6-35.1.apk.apk"),
+            artifact(35, name = "Moli-not-a-version-35.1"),
+            artifact(35, name = "Moli-not-a-version-35.1.apk"),
+            artifact(35, name = "Moli-1.54.6-35.1.apk.zip"),
+            artifact(35, name = "Moli-1.54.6-35.1.apk.apk"),
         )
         for (artifact in invalidArtifacts) {
             assertEquals(
@@ -308,10 +308,10 @@ class VersionUpdateCheckerTest {
         } as VersionUpdateResult.UpdateAvailable
 
         assertEquals("v1.54.7", result.latestTag)
-        assertEquals("https://github.com/MeiloX/MeiloX/releases/tag/v1.54.7", result.releaseUrl)
+        assertEquals("https://github.com/ptus815/Moli/releases/tag/v1.54.7", result.releaseUrl)
         assertFalse(result.isBeta)
         assertEquals(null, result.currentBuildLabel)
-        assertEquals(listOf("https://api.github.com/repos/MeiloX/MeiloX/releases?per_page=100"), requests)
+        assertEquals(listOf("https://api.github.com/repos/ptus815/Moli/releases?per_page=100"), requests)
         assertEquals(
             VersionUpdateResult.UpToDate,
             VersionUpdateChecker.checkWithFetcher("1.54.7", false, localBuild()) { tags },
@@ -322,13 +322,13 @@ class VersionUpdateCheckerTest {
     fun stableReleaseUsesItsApkAssetUrl() = runBlocking {
         val result = VersionUpdateChecker.checkWithFetcher("1.54.6", false, localBuild()) {
             JsonParser.parseString(
-                """[{"tag_name":"v1.55.0","draft":false,"prerelease":false,"assets":[{"name":"MeiloX-1.55.0-42.1.apk","browser_download_url":"https://github.com/MeiloX/MeiloX/releases/download/v1.55.0/MeiloX-1.55.0-42.1.apk"}]}]""",
+                """[{"tag_name":"v1.55.0","draft":false,"prerelease":false,"assets":[{"name":"Moli-1.55.0-42.1.apk","browser_download_url":"https://github.com/ptus815/Moli/releases/download/v1.55.0/Moli-1.55.0-42.1.apk"}]}]""",
             )
         } as VersionUpdateResult.UpdateAvailable
 
         assertEquals("v1.55.0", result.latestTag)
         assertEquals(
-            "https://github.com/MeiloX/MeiloX/releases/download/v1.55.0/MeiloX-1.55.0-42.1.apk",
+            "https://github.com/ptus815/Moli/releases/download/v1.55.0/Moli-1.55.0-42.1.apk",
             result.releaseUrl,
         )
     }
@@ -337,13 +337,13 @@ class VersionUpdateCheckerTest {
     fun betaUsesTheRollingPrereleaseApkAsset() = runBlocking {
         val result = VersionUpdateChecker.checkWithFetcher("1.54.6", true, ciBuild(34)) {
             JsonParser.parseString(
-                """{"tag_name":"prerelease","draft":false,"prerelease":true,"target_commitish":"${commitSha(35)}","assets":[{"name":"MeiloX-1.55.0-35.1.apk","browser_download_url":"https://github.com/MeiloX/MeiloX/releases/download/prerelease/MeiloX-1.55.0-35.1.apk"}]}""",
+                """{"tag_name":"prerelease","draft":false,"prerelease":true,"target_commitish":"${commitSha(35)}","assets":[{"name":"Moli-1.55.0-35.1.apk","browser_download_url":"https://github.com/ptus815/Moli/releases/download/prerelease/Moli-1.55.0-35.1.apk"}]}""",
             )
         } as VersionUpdateResult.UpdateAvailable
 
         assertEquals("beta #35.1", result.latestTag)
         assertEquals(
-            "https://github.com/MeiloX/MeiloX/releases/download/prerelease/MeiloX-1.55.0-35.1.apk",
+            "https://github.com/ptus815/Moli/releases/download/prerelease/Moli-1.55.0-35.1.apk",
             result.releaseUrl,
         )
         assertTrue(result.isBeta)
@@ -392,7 +392,7 @@ class VersionUpdateCheckerTest {
         assertTrue(result.isBeta)
         assertEquals(3, requests.size)
         assertEquals(
-            "https://api.github.com/repos/MeiloX/MeiloX/compare/" +
+            "https://api.github.com/repos/ptus815/Moli/compare/" +
                 "${installed.commitSha}...${commitSha(35)}?per_page=1",
             requests.last(),
         )
@@ -426,7 +426,7 @@ class VersionUpdateCheckerTest {
 
         assertFalse(result.comparisonKnown)
         assertEquals("beta #35.1", result.latestTag)
-        assertEquals("https://github.com/MeiloX/MeiloX/actions/runs/1035#artifacts", result.releaseUrl)
+        assertEquals("https://github.com/ptus815/Moli/actions/runs/1035#artifacts", result.releaseUrl)
     }
 
     @Test
@@ -493,6 +493,47 @@ class VersionUpdateCheckerTest {
         } catch (actual: CancellationException) {
             assertSame(cancellation, actual)
         }
+    }
+
+    @Test
+    fun stableReleaseCarriesReleaseNotes() = runBlocking {
+        val result = VersionUpdateChecker.checkWithFetcher("1.54.6", false, localBuild()) {
+            JsonParser.parseString(
+                """[{"tag_name":"v1.55.0","draft":false,"prerelease":false,"body":"## 更新内容\n* 修复若干问题","assets":[{"name":"Moli-1.55.0-42.1.apk","browser_download_url":"https://github.com/ptus815/Moli/releases/download/v1.55.0/Moli-1.55.0-42.1.apk"}]}]""",
+            )
+        } as VersionUpdateResult.UpdateAvailable
+
+        assertEquals("## 更新内容\n* 修复若干问题", result.releaseNotes)
+    }
+
+    @Test
+    fun stableCheckFallsBackToRollingPrerelease() = runBlocking {
+        val result = VersionUpdateChecker.checkWithFetcher("1.54.6", false, localBuild()) { url ->
+            when {
+                url.contains("/releases/tags/prerelease") -> JsonParser.parseString(
+                    """{"tag_name":"prerelease","draft":false,"prerelease":true,"body":"滚动更新说明","assets":[{"name":"Moli-1.55.0-43.1.apk","browser_download_url":"https://github.com/ptus815/Moli/releases/download/prerelease/Moli-1.55.0-43.1.apk"}]}""",
+                )
+                else -> JsonParser.parseString("""[]""")
+            }
+        } as VersionUpdateResult.UpdateAvailable
+
+        assertEquals("1.55.0", result.latestTag)
+        assertEquals(
+            "https://github.com/ptus815/Moli/releases/download/prerelease/Moli-1.55.0-43.1.apk",
+            result.releaseUrl,
+        )
+        assertEquals("滚动更新说明", result.releaseNotes)
+    }
+
+    @Test
+    fun stableCheckWithoutAnyPublishedReleaseIsUpToDate() = runBlocking {
+        val result = VersionUpdateChecker.checkWithFetcher("1.54.6", false, localBuild()) { url ->
+            when {
+                url.contains("/releases/tags/prerelease") -> throw VersionUpdateChecker.GitHubHttpException(404)
+                else -> JsonParser.parseString("""[]""")
+            }
+        }
+        assertEquals(VersionUpdateResult.UpToDate, result)
     }
 
     private suspend fun checkLocalBuild(
@@ -566,8 +607,8 @@ class VersionUpdateCheckerTest {
         status: String = "completed",
         conclusion: String = "success",
         path: String = ".github/workflows/main.yml",
-        headRepository: String = "MeiloX/MeiloX",
-        repository: String = "MeiloX/MeiloX",
+        headRepository: String = "ptus815/Moli",
+        repository: String = "ptus815/Moli",
         event: String = "push",
     ): String = """{
         "id":${1000 + number}, "run_number":$number, "run_attempt":$attempt,
@@ -581,7 +622,7 @@ class VersionUpdateCheckerTest {
         number: Long,
         attempt: Int = 1,
         legacyName: Boolean = false,
-        name: String = "MeiloX-1.54.6-$number" + if (legacyName) "" else ".$attempt.apk",
+        name: String = "Moli-1.54.6-$number" + if (legacyName) "" else ".$attempt.apk",
         expired: Boolean = false,
         expiresAt: String = "2099-01-01T00:00:00Z",
         runId: Long = 1000 + number,

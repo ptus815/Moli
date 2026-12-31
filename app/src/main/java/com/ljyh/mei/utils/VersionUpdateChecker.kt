@@ -26,6 +26,7 @@ sealed interface VersionUpdateResult {
         val requiresLogin: Boolean = false,
         val currentBuildLabel: String? = null,
         val comparisonKnown: Boolean = true,
+        val releaseNotes: String? = null,
     ) : VersionUpdateResult
 
     data object UpToDate : VersionUpdateResult
@@ -99,27 +100,67 @@ object VersionUpdateChecker {
             val name = release.string("tag_name")?.trim() ?: return@mapNotNull null
             val version = parseVersion(name) ?: return@mapNotNull null
             val downloadUrl = release.apkDownloadUrl() ?: return@mapNotNull null
-            VersionTag(name, version, downloadUrl)
+            VersionTag(name, version, downloadUrl, release.string("body"))
         }
             .maxWithOrNull { left, right ->
             compareVersions(left.version, right.version)
         }
-        if (latest == null && releases.any { it.objectOrNull()?.string("name") != null }) {
-            val legacyLatest = releases.mapNotNull { element ->
-                val name = element.objectOrNull()?.string("name")?.trim() ?: return@mapNotNull null
-                parseVersion(name)?.let { version -> VersionTag(name, version, "$RepositoryUrl/releases/tag/${URLEncoder.encode(name, "UTF-8")}") }
-            }.maxWithOrNull { left, right -> compareVersions(left.version, right.version) }
-                ?: return VersionUpdateResult.Failed
+        if (latest != null) {
+            return if (compareVersions(latest.version, current) > 0) {
+                VersionUpdateResult.UpdateAvailable(
+                    latestTag = latest.name,
+                    releaseUrl = latest.downloadUrl,
+                    releaseNotes = latest.notes,
+                )
+            } else {
+                VersionUpdateResult.UpToDate
+            }
+        }
+
+        val legacyLatest = releases.mapNotNull { element ->
+            val release = element.objectOrNull() ?: return@mapNotNull null
+            if (release.boolean("draft") == true || release.boolean("prerelease") == true) {
+                return@mapNotNull null
+            }
+            val name = release.string("name")?.trim() ?: return@mapNotNull null
+            parseVersion(name)?.let { version ->
+                VersionTag(name, version, "$RepositoryUrl/releases/tag/${URLEncoder.encode(name, "UTF-8")}")
+            }
+        }.maxWithOrNull { left, right -> compareVersions(left.version, right.version) }
+        if (legacyLatest != null) {
             return if (compareVersions(legacyLatest.version, current) > 0) {
                 VersionUpdateResult.UpdateAvailable(legacyLatest.name, legacyLatest.downloadUrl)
-            } else VersionUpdateResult.UpToDate
+            } else {
+                VersionUpdateResult.UpToDate
+            }
         }
-        latest ?: return VersionUpdateResult.Failed
 
-        return if (compareVersions(latest.version, current) > 0) {
+        // No tagged stable release yet: offer the rolling `prerelease` build when its
+        // embedded version is newer than the installed one.
+        return checkRollingRelease(current, fetchJson)
+    }
+
+    private suspend fun checkRollingRelease(
+        current: ComparableVersion,
+        fetchJson: suspend (String) -> JsonElement,
+    ): VersionUpdateResult {
+        val release = try {
+            fetchJson(BetaReleaseEndpoint).objectOrNull()
+        } catch (failure: GitHubHttpException) {
+            if (failure.statusCode == HttpURLConnection.HTTP_NOT_FOUND) return VersionUpdateResult.UpToDate
+            throw failure
+        } ?: return VersionUpdateResult.Failed
+        if (release.boolean("draft") == true) return VersionUpdateResult.Failed
+        val asset = release.apkAsset() ?: return VersionUpdateResult.Failed
+        val match = APK_NAME_PATTERN.matchEntire(asset.string("name") ?: return VersionUpdateResult.Failed)
+            ?: return VersionUpdateResult.Failed
+        val version = parseVersion(match.groupValues[1]) ?: return VersionUpdateResult.Failed
+        val downloadUrl = asset.string("browser_download_url") ?: return VersionUpdateResult.Failed
+        return if (compareVersions(version, current) > 0) {
             VersionUpdateResult.UpdateAvailable(
-                latestTag = latest.name,
-                releaseUrl = latest.downloadUrl,
+                latestTag = match.groupValues[1],
+                releaseUrl = downloadUrl,
+                releaseNotes = release.string("body"),
             )
         } else {
             VersionUpdateResult.UpToDate
@@ -173,6 +214,7 @@ object VersionUpdateChecker {
             isBeta = true,
             currentBuildLabel = currentCiBuild?.label ?: installedBuild.label,
             comparisonKnown = comparison == BuildComparison.UpdateAvailable,
+            releaseNotes = release.string("body"),
         )
     }
 
@@ -331,7 +373,7 @@ object VersionUpdateChecker {
             ?: return null
         if (!expiration.isAfter(Instant.now())) return null
         val name = string("name") ?: return null
-        val match = Regex("^MeiloX-(.+)-${run.build.number}(?:\\.([1-9][0-9]*))?$")
+        val match = Regex("^(?:Moli|MeiloX)-(.+)-${run.build.number}(?:\\.([1-9][0-9]*))?$")
             .matchEntire(name.removeSuffix(".apk")) ?: return null
         if (parseVersion(match.groupValues[1]) == null) return null
         // A partial workflow rerun can retain an APK from an earlier build attempt.
@@ -369,7 +411,7 @@ object VersionUpdateChecker {
 
     private fun JsonObject.toReleaseBuild(headSha: String?): ReleaseBuild? {
         val name = string("name") ?: return null
-        val match = Regex("^MeiloX-(.+)-(\\d+)(?:\\.([1-9][0-9]*))?\\.apk$").matchEntire(name)
+        val match = APK_NAME_PATTERN.matchEntire(name)
             ?: return null
         if (parseVersion(match.groupValues[1]) == null) return null
         val number = match.groupValues[2].toLongOrNull()?.takeIf { it > 0 } ?: return null
@@ -386,6 +428,7 @@ object VersionUpdateChecker {
         val name: String,
         val version: ComparableVersion,
         val downloadUrl: String,
+        val notes: String? = null,
     )
 
     private data class ReleaseBuild(
@@ -426,5 +469,6 @@ object VersionUpdateChecker {
     private val VERSION_PATTERN = Regex(
         "^[vV]?(\\d+(?:\\.\\d+)*)(-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$",
     )
+    private val APK_NAME_PATTERN = Regex("^(?:Moli|MeiloX)-(.+)-(\\d+)(?:\\.([1-9][0-9]*))?\\.apk$")
     private val SHA_PATTERN = Regex("^[0-9a-fA-F]{40}$")
 }

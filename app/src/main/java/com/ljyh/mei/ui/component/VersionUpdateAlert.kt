@@ -3,10 +3,22 @@ package com.ljyh.mei.ui.component
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.ljyh.mei.BuildConfig
 import com.ljyh.mei.R
@@ -45,6 +57,7 @@ fun VersionUpdateAlert(
     val context = LocalContext.current
     when (val result = displayedResult) {
         is VersionUpdateResult.UpdateAvailable -> {
+            val notes = result.releaseNotes?.trim()?.takeIf { it.isNotEmpty() }
             UpdateAlertDialog(
                 visible = visible,
                 title = stringResource(
@@ -81,6 +94,29 @@ fun VersionUpdateAlert(
                         },
                     ),
                 ),
+                content = {
+                    if (notes != null) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp)
+                                .heightIn(max = 220.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.about_update_changelog),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = formatReleaseNotes(notes),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                },
             )
         }
 
@@ -118,3 +154,20 @@ fun VersionUpdateAlert(
         }
     }
 }
+
+/** Light-weight markdown cleanup so release notes read well inside the alert card. */
+private fun formatReleaseNotes(notes: String): String = notes.lineSequence()
+    .map { raw ->
+        val line = raw.trimStart()
+        if (line.startsWith("<!--")) {
+            ""
+        } else {
+            var text = Regex("^#{1,6}\\s*").replace(line, "")
+            text = Regex("^[*+-]\\s+").replace(text, "• ")
+            text = Regex("\\[([^]]+)]\\([^)]+\\)").replace(text) { it.groupValues[1] }
+            text.replace("**", "").replace("`", "").trimEnd()
+        }
+    }
+    .joinToString("\n")
+    .replace(Regex("\\n{3,}"), "\n\n")
+    .trim()

@@ -19,7 +19,7 @@ Language: **中文** | [English](./README_en-US.md) | [日本語](./README_ja-JP
 
 ## 项目简介
 
-MeiloX 是一个基于 [Mei](https://github.com/ljyh223/Mei) 打造的多音源音乐客户端，默认安装可移除的网易云音源，使用 **Jetpack Compose** 构建，尝试把 iOS 27 下 AppleMusic 的体验带到 Android 上。
+Moli 是基于 [MeiloX](https://github.com/MeiloX/MeiloX)（上游为 [Mei](https://github.com/ljyh223/Mei)）打造的多音源音乐客户端，默认安装可移除的网易云音源，使用 **Jetpack Compose** 构建，尝试把 iOS 27 下 AppleMusic 的体验带到 Android 上。本仓库在保留上游功能的同时，加入了锁屏、MV、自动混音、迷你播放器同步歌词等扩展功能与性能优化。
 
 项目特色：
 
@@ -41,8 +41,18 @@ MeiloX 是一个基于 [Mei](https://github.com/ljyh223/Mei) 打造的多音源�
 - 浅色/深色主题、动态专辑背景和 Liquid Glass 交互效果。
 - 默认安装且可移除的网易云音源，支持拓展三方音源，以及按用户顺序自动切换播放音源。
 - [插件市场](https://github.com/MeiloX/MeiloX-Source-Registry)、启动版本检查和自动更新，支持开发者提交 PR 上架。
+- Apple Music 风格音乐锁屏（息屏播放时显示，需在系统「其他权限」中开启「显示悬浮窗」与「锁屏显示」）。
+- 迷你播放器同步歌词、自动混音（AutoMix）、MV 视频播放与多平台外部歌单导入。
+- 应用内检查更新（稳定 / 预览通道），发现新版本时弹出更新卡片展示更新内容。
+- 省电/过热时自动降低网格背景分辨率与帧率的自适应画质。
 
 功能仍在持续调整中，实际可用范围会随版本和音乐源接口状态变化。
+
+## 下载与更新
+
+- 正式版本：[Releases](https://github.com/ptus815/Moli/releases)
+- 每次推送 `main` 会自动更新滚动预览版 `prerelease`，并在应用「设置 → 关于 → 检查 beta 版更新」中可见。
+- 更新弹窗会展示对应 Release 的更新时间与更新日志。
 
 音源的导入、配置和切换方式见 [音源使用](docs/music-sources.md)。开发者可参考 [插件规范与 SDK](docs/source-plugin-spec.md) 和 [架构与兼容迁移](docs/multi-source-architecture.md)。
 
@@ -337,4 +347,3 @@ Glasmio 的渲染器、导航视口绑定和 MiniPlayer 原生附件动画说明
 **Made with Jetpack Compose ♥ MeiloX**
 
 </div>
-

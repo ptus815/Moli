@@ -293,6 +293,7 @@
   <string name="about_check_updates_description">このバージョンを GitHub の最新タグと比較します。</string>
   <string name="about_update_available_title">新しいバージョンがあります</string>
   <string name="about_update_available_message">バージョン %1$s が利用可能です。現在 %2$s を使用しています。</string>
+  <string name="about_update_changelog">更新内容</string>
   <string name="about_open_update">更新を表示</string>
   <string name="about_beta_download_login_required">Nightly ビルドをダウンロードするには GitHub アカウントにサインインしてください</string>
   <string name="about_update_up_to_date_title">最新の状態です</string>

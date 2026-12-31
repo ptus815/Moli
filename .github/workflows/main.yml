@@ -50,6 +50,7 @@ jobs:
       version_name: ${{ steps.package.outputs.version_name }}
       tag_name: ${{ steps.package.outputs.tag_name }}
       release_name: ${{ steps.package.outputs.release_name }}
+      release_date: ${{ steps.package.outputs.release_date }}
       signing_mode: ${{ steps.package.outputs.signing_mode }}
     steps:
       - name: Checkout Moli
@@ -199,6 +200,7 @@ jobs:
           "$BUILD_TOOLS/apksigner" verify --print-certs "$artifact_name"
 
           release_date="$(TZ=Asia/Shanghai date +%y%m%d)"
+          release_date_iso="$(TZ=Asia/Shanghai date +%Y-%m-%d)"
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             tag_name="${GITHUB_REF#refs/tags/}"
           else
@@ -212,7 +214,8 @@ jobs:
             echo "artifact_name=${artifact_name}"
             echo "version_name=${version_name}"
             echo "tag_name=${tag_name}"
-            echo "release_name=${release_date}_${version_name}"
+            echo "release_name=${release_date_iso}_${version_name}"
+            echo "release_date=${release_date_iso}"
             echo "signing_mode=${signing_mode}"
           } >> "$GITHUB_OUTPUT"
 
@@ -267,6 +270,7 @@ jobs:
           ARTIFACT_NAME: ${{ needs.build.outputs.artifact_name }}
           VERSION_NAME: ${{ needs.build.outputs.version_name }}
           SIGNING_MODE: ${{ needs.build.outputs.signing_mode }}
+          RELEASE_DATE: ${{ needs.build.outputs.release_date }}
         run: |
           set -euo pipefail
           head_sha=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')
@@ -275,7 +279,25 @@ jobs:
             exit 0
           fi
 
-          notes="自动构建最新预览版（Commit: \`${GITHUB_SHA::7}\`，版本 \`${VERSION_NAME}\`，签名模式 \`${SIGNING_MODE}\`）。"
+          notes_file=$(mktemp)
+          notes_header=$(printf '### Moli 预览版 %s\n\n- **发布日期：** %s\n- **版本：** %s\n- **提交：** `%s`\n- **签名模式：** %s\n' \
+            "$VERSION_NAME" "$RELEASE_DATE" "$VERSION_NAME" "${GITHUB_SHA::7}" "$SIGNING_MODE")
+          previous_sha=$(gh release view prerelease -R "$GITHUB_REPOSITORY" --json targetCommitish --jq '.targetCommitish' 2>/dev/null || true)
+          generated=$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+            -f tag_name="prerelease" -f target_commitish="$GITHUB_SHA" --jq .body 2>/dev/null || true)
+          if [[ -z "$generated" && -n "$previous_sha" ]]; then
+            generated=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${previous_sha}...${GITHUB_SHA}" \
+              --jq '.commits[] | "- " + (.commit.message | split("\n")[0])' 2>/dev/null || true)
+          fi
+          {
+            printf '%s\n' "$notes_header"
+            if [[ -n "$generated" ]]; then
+              printf '\n%s\n' "$generated"
+            else
+              printf '\n自动构建最新预览版（Commit: `%s`）。\n' "${GITHUB_SHA::7}"
+            fi
+          } > "$notes_file"
+          release_title="Moli Latest (${VERSION_NAME} · ${RELEASE_DATE})"
 
           if gh release view prerelease -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/prerelease" \
@@ -286,17 +308,18 @@ jobs:
             done
             gh release upload prerelease "prerelease-artifact/${ARTIFACT_NAME}" -R "$GITHUB_REPOSITORY" --clobber
             gh release edit prerelease -R "$GITHUB_REPOSITORY" \
-              --title "Moli Latest (${VERSION_NAME})" \
-              --notes "$notes" \
+              --title "$release_title" \
+              --notes-file "$notes_file" \
               --prerelease
           else
             gh release create prerelease "prerelease-artifact/${ARTIFACT_NAME}" \
               -R "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
-              --title "Moli Latest (${VERSION_NAME})" \
-              --notes "$notes" \
+              --title "$release_title" \
+              --notes-file "$notes_file" \
               --prerelease
           fi
+          rm -f "$notes_file"
 
   release:
     name: Publish GitHub Release
@@ -324,25 +347,40 @@ jobs:
           ARTIFACT_NAME: ${{ needs.build.outputs.artifact_name }}
           TAG_NAME: ${{ needs.build.outputs.tag_name }}
           RELEASE_NAME: ${{ needs.build.outputs.release_name }}
+          RELEASE_DATE: ${{ needs.build.outputs.release_date }}
           INPUT_RELEASE_NOTES: ${{ inputs.release_notes }}
         run: |
           set -euo pipefail
+          notes_file=$(mktemp)
           if [[ -n "$INPUT_RELEASE_NOTES" ]]; then
-            notes="$INPUT_RELEASE_NOTES"
-          elif [[ -f .github/release_notes.md ]]; then
-            notes="$(cat .github/release_notes.md)"
+            {
+              printf -- '- **发布日期：** %s\n- **版本：** %s\n\n' "$RELEASE_DATE" "$TAG_NAME"
+              printf '%s\n' "$INPUT_RELEASE_NOTES"
+            } > "$notes_file"
           else
-            notes="Release ${TAG_NAME}"
+            if [[ -f .github/release_notes.md ]]; then
+              generated="$(cat .github/release_notes.md)"
+            else
+              generated=$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+                -f tag_name="$TAG_NAME" -f target_commitish="$GITHUB_SHA" --jq .body 2>/dev/null || true)
+            fi
+            if [[ -z "$generated" ]]; then
+              generated="Release ${TAG_NAME}"
+            fi
+            {
+              printf -- '- **发布日期：** %s\n- **版本：** %s\n\n' "$RELEASE_DATE" "$TAG_NAME"
+              printf '%s\n' "$generated"
+            } > "$notes_file"
           fi
 
           if gh release view "$TAG_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" "release-artifact/${ARTIFACT_NAME}" -R "$GITHUB_REPOSITORY" --clobber
-            gh release edit "$TAG_NAME" -R "$GITHUB_REPOSITORY" --title "$RELEASE_NAME" --notes "$notes"
+            gh release edit "$TAG_NAME" -R "$GITHUB_REPOSITORY" --title "$RELEASE_NAME" --notes-file "$notes_file"
           else
             gh release create "$TAG_NAME" "release-artifact/${ARTIFACT_NAME}" \
               -R "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
               --title "$RELEASE_NAME" \
-              --notes "$notes" \
-              --generate-notes
+              --notes-file "$notes_file"
           fi
+          rm -f "$notes_file"

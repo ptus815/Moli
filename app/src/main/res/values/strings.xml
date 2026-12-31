@@ -298,6 +298,7 @@
     <string name="about_check_updates_description">Compare this version with the latest GitHub tag.</string>
     <string name="about_update_available_title">New Version Available</string>
     <string name="about_update_available_message">Version %1$s is available. You are using %2$s.</string>
+    <string name="about_update_changelog">What\'s new</string>
     <string name="about_open_update">View Update</string>
     <string name="about_beta_download_login_required">Sign in to your GitHub account to download nightly builds</string>
     <string name="about_update_up_to_date_title">You’re Up to Date</string>
