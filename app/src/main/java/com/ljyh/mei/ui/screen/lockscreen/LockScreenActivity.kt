@@ -96,7 +96,19 @@ import androidx.media3.common.Player
 import coil3.compose.AsyncImage
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.kyant.shapes.Capsule
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableIntStateOf
+import com.ljyh.mei.MainActivity
 import com.ljyh.mei.data.model.MediaMetadata
+import com.ljyh.mei.data.model.mediaId
+import com.ljyh.mei.playback.toSystemLyricSong
+import com.ljyh.mei.utils.lyric.lyricStorageKey
 import com.ljyh.mei.extensions.currentMetadata
 import com.ljyh.mei.extensions.togglePlayPause
 import com.ljyh.mei.playback.MusicService
@@ -127,13 +139,18 @@ import kotlinx.coroutines.delay
 class LockScreenActivity : ComponentActivity() {
 
     private var player by mutableStateOf<Player?>(null)
+    private var musicService by mutableStateOf<MusicService?>(null)
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-            player = (service as MusicService.MusicBinder).service.player
+            val svc = (service as MusicService.MusicBinder).service
+            musicService = svc
+            player = svc.player
+            svc.refreshCurrentTrackLike()
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
+            musicService = null
             player = null
         }
     }
@@ -163,8 +180,9 @@ class LockScreenActivity : ComponentActivity() {
                 if (currentPlayer != null) {
                     LockScreen(
                         player = currentPlayer,
+                        musicService = musicService,
                         onRequestUnlock = ::requestUnlock,
-                        onLaunchCamera = { launchSystemCamera(this) },
+                        onOpenAppHome = ::openAppHome,
                     )
                 }
             }
@@ -199,6 +217,34 @@ class LockScreenActivity : ComponentActivity() {
             runCatching { keyguard.requestDismissKeyguard(this, null) }
         }
         finish()
+    }
+
+    private fun openAppHome() {
+        val homeIntent = Intent(this, MainActivity::class.java).addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP,
+        )
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        if (keyguard == null || !keyguard.isKeyguardLocked) {
+            runCatching { startActivity(homeIntent) }
+            finish()
+            return
+        }
+        keyguard.requestDismissKeyguard(
+            this,
+            object : KeyguardManager.KeyguardDismissCallback() {
+                override fun onDismissSucceeded() {
+                    runCatching { startActivity(homeIntent) }
+                    finish()
+                }
+
+                override fun onDismissError() {
+                    runCatching { startActivity(homeIntent) }
+                    finish()
+                }
+            },
+        )
     }
 
     companion object {
@@ -248,16 +294,24 @@ private val CARD_SHAPE = ContinuousRoundedRectangle(28.dp)
 @Composable
 private fun LockScreen(
     player: Player,
+    musicService: MusicService?,
     onRequestUnlock: () -> Unit,
-    onLaunchCamera: () -> Unit,
+    onOpenAppHome: () -> Unit,
 ) {
     var metadata by remember { mutableStateOf(player.currentMetadata) }
     var isPlaying by remember { mutableStateOf(player.isPlaying) }
+    var showLyrics by remember { mutableStateOf(false) }
+    val isLiked by if (musicService != null) {
+        musicService.currentTrackLiked.collectAsState()
+    } else {
+        remember { mutableStateOf(false) }
+    }
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 metadata = player.currentMetadata
+                musicService?.refreshCurrentTrackLike()
             }
 
             override fun onIsPlayingChanged(playing: Boolean) {
@@ -380,9 +434,41 @@ private fun LockScreen(
             Spacer(Modifier.height(12.dp))
             LockScreenHeader()
 
-            Spacer(Modifier.weight(1f))
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showLyrics && musicService != null,
+                    enter = fadeIn(tween(240)),
+                    exit = fadeOut(tween(200)),
+                ) {
+                    if (musicService != null) {
+                        LockScreenLyricsOverlay(
+                            player = player,
+                            musicService = musicService,
+                            metadata = metadata,
+                            isPlaying = isPlaying,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 8.dp, vertical = 14.dp),
+                        )
+                    }
+                }
+            }
 
-            LockScreenControlCard(player = player, metadata = metadata, isPlaying = isPlaying, backdrop = backdrop)
+            LockScreenControlCard(
+                player = player,
+                metadata = metadata,
+                isPlaying = isPlaying,
+                isLiked = isLiked,
+                lyricsActive = showLyrics,
+                backdrop = backdrop,
+                onToggleLike = { musicService?.toggleCurrentTrackLike() },
+                onToggleLyrics = { showLyrics = !showLyrics },
+            )
 
             Spacer(Modifier.height(26.dp))
 
@@ -410,7 +496,7 @@ private fun LockScreen(
                     systemName = "camera.fill",
                     backdrop = backdrop,
                     active = false,
-                    onClick = onLaunchCamera,
+                    onClick = onOpenAppHome,
                 )
             }
 
@@ -483,7 +569,11 @@ private fun LockScreenControlCard(
     player: Player,
     metadata: MediaMetadata?,
     isPlaying: Boolean,
+    isLiked: Boolean,
+    lyricsActive: Boolean,
     backdrop: Backdrop,
+    onToggleLike: () -> Unit,
+    onToggleLyrics: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -559,21 +649,33 @@ private fun LockScreenControlCard(
                 .fillMaxWidth()
                 .height(48.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceEvenly,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            LockScreenButton("backward.fill", iconSize = 28.dp, touchSize = 48.dp) {
+            LockScreenButton(
+                systemName = if (isLiked) "star.fill" else "star",
+                iconSize = 22.dp,
+                touchSize = 44.dp,
+                onClick = onToggleLike,
+            )
+            LockScreenButton("backward.fill", iconSize = 26.dp, touchSize = 46.dp) {
                 player.seekToPrevious()
             }
             LockScreenButton(
                 systemName = if (isPlaying) "pause.fill" else "play.fill",
-                iconSize = 36.dp,
-                touchSize = 54.dp,
+                iconSize = 34.dp,
+                touchSize = 52.dp,
             ) {
                 player.togglePlayPause()
             }
-            LockScreenButton("forward.fill", iconSize = 28.dp, touchSize = 48.dp) {
+            LockScreenButton("forward.fill", iconSize = 26.dp, touchSize = 46.dp) {
                 player.seekToNext()
             }
+            LockScreenButton(
+                systemName = if (lyricsActive) "quote.bubble.fill" else "quote.bubble",
+                iconSize = 22.dp,
+                touchSize = 44.dp,
+                onClick = onToggleLyrics,
+            )
         }
     }
 }
@@ -963,5 +1065,116 @@ private fun launchSystemCamera(activity: ComponentActivity) {
     for (action in lastResort) {
         val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         if (runCatching { activity.startActivity(intent) }.isSuccess) return
+    }
+}
+
+
+private val LYRICS_VERTICAL_FADE_BRUSH = Brush.verticalGradient(
+    0.00f to Color.Transparent,
+    0.14f to Color.Black,
+    0.86f to Color.Black,
+    1.00f to Color.Transparent,
+)
+
+@Composable
+private fun LockScreenLyricsOverlay(
+    player: Player,
+    musicService: MusicService,
+    metadata: MediaMetadata?,
+    isPlaying: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val lyricData by musicService.lyricManager.lyricData.collectAsState()
+    LaunchedEffect(metadata?.mediaId) {
+        val current = metadata ?: return@LaunchedEffect
+        if (musicService.lyricManager.songId != current.lyricStorageKey()) {
+            musicService.lyricManager.loadLyrics(current)
+        }
+    }
+
+    val lines = remember(metadata?.mediaId, lyricData) {
+        val current = metadata ?: return@remember emptyList()
+        if (musicService.lyricManager.songId != current.lyricStorageKey()) return@remember emptyList()
+        current.toSystemLyricSong(lyricData).lyrics.orEmpty().filter { !it.text.isNullOrBlank() }
+    }
+
+    var currentIndex by remember(lines) { mutableIntStateOf(-1) }
+    LaunchedEffect(player, lines, isPlaying) {
+        if (lines.isEmpty()) {
+            currentIndex = -1
+            return@LaunchedEffect
+        }
+        while (true) {
+            val pos = player.currentPosition.coerceAtLeast(0L)
+            val idx = lines.indexOfLast { pos >= it.begin }
+            if (idx != currentIndex) currentIndex = idx
+            if (!isPlaying) break
+            delay(180L)
+        }
+    }
+
+    val listState = rememberLazyListState()
+    LaunchedEffect(currentIndex) {
+        if (currentIndex >= 0) {
+            listState.animateScrollToItem((currentIndex - 1).coerceAtLeast(0))
+        }
+    }
+
+    if (lines.isEmpty()) {
+        Box(modifier, contentAlignment = Alignment.Center) {
+            Text(
+                text = "暂无歌词",
+                color = Color.White.copy(alpha = 0.64f),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+        return
+    }
+
+    LazyColumn(
+        state = listState,
+        modifier = modifier
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                drawRect(brush = LYRICS_VERTICAL_FADE_BRUSH, blendMode = BlendMode.DstIn)
+            },
+        contentPadding = PaddingValues(vertical = 48.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        itemsIndexed(lines) { index, line ->
+            val active = index == currentIndex
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { player.seekTo(line.begin.coerceAtLeast(0L)) }
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = line.text.orEmpty(),
+                    color = if (active) Color.White else Color.White.copy(alpha = 0.45f),
+                    fontSize = if (active) 20.sp else 16.sp,
+                    lineHeight = if (active) 26.sp else 22.sp,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                )
+                if (!line.translation.isNullOrBlank()) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = line.translation.orEmpty(),
+                        color = if (active) Color.White.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.32f),
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
     }
 }
