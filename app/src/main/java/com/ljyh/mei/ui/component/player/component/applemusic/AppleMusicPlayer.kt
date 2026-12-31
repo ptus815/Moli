@@ -125,7 +125,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal enum class AppleMusicPlayerPage { Artwork, Lyrics, Queue }
-private enum class PlayerSwipeLock { NONE, UP, HORIZONTAL }
+private enum class PlayerSwipeLock { NONE, UP, DOWN, HORIZONTAL }
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -449,6 +449,7 @@ internal fun AppleMusicPlayer(
             val latestPage by rememberUpdatedState(page)
             val latestSheetLayers by rememberUpdatedState(sheetLayers)
             val latestHaptics by rememberUpdatedState(haptics)
+            val latestArtworkTopLimit by rememberUpdatedState(artworkTopLimit)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -461,6 +462,7 @@ internal fun AppleMusicPlayer(
                                     while (true) {
                                         val down = awaitFirstDown(requireUnconsumed = false)
                                         val startPage = latestPage
+                                        val startedInCollapseZone = down.position.y < latestArtworkTopLimit
                                         var totalDx = 0f
                                         var totalDy = 0f
                                         var lock = PlayerSwipeLock.NONE
@@ -485,21 +487,27 @@ internal fun AppleMusicPlayer(
                                             totalDy += delta.y
                                             when (lock) {
                                                 PlayerSwipeLock.NONE -> {
-                                                    if (totalDy > touchSlop && totalDy >= kotlin.math.abs(totalDx)) {
-                                                        // Yield downward drag to BottomSheet.sheetGestures to collapse the sheet.
-                                                        break
-                                                    }
                                                     if (startPage == AppleMusicPlayerPage.Artwork &&
                                                         totalDy < -touchSlop &&
                                                         kotlin.math.abs(totalDy) > kotlin.math.abs(totalDx) * 1.15f
                                                     ) {
                                                         lock = PlayerSwipeLock.UP
                                                         change.consume()
+                                                    } else if (startPage == AppleMusicPlayerPage.Artwork &&
+                                                        totalDy > touchSlop &&
+                                                        kotlin.math.abs(totalDy) > kotlin.math.abs(totalDx) * 1.15f
+                                                    ) {
+                                                        if (startedInCollapseZone) {
+                                                            // Yield downward drag from the top handle area to collapse the sheet.
+                                                            break
+                                                        }
+                                                        lock = PlayerSwipeLock.DOWN
+                                                        change.consume()
                                                     } else if (startPage != AppleMusicPlayerPage.Artwork &&
                                                         kotlin.math.abs(totalDy) > touchSlop &&
                                                         kotlin.math.abs(totalDy) >= kotlin.math.abs(totalDx)
                                                     ) {
-                                                        // Yield vertical scroll on Lyrics page.
+                                                        // Yield vertical scroll / sheet collapse on Lyrics page.
                                                         break
                                                     } else if (kotlin.math.abs(totalDx) > touchSlop &&
                                                         kotlin.math.abs(totalDx) > kotlin.math.abs(totalDy) * 1.35f
@@ -509,6 +517,7 @@ internal fun AppleMusicPlayer(
                                                     }
                                                 }
                                                 PlayerSwipeLock.UP -> change.consume()
+                                                PlayerSwipeLock.DOWN -> change.consume()
                                                 PlayerSwipeLock.HORIZONTAL -> change.consume()
                                             }
                                             if (lock == PlayerSwipeLock.UP && totalDy <= -swipeThresholdPx) {
@@ -516,6 +525,10 @@ internal fun AppleMusicPlayer(
                                                     latestHaptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
                                                 }
                                                 stateContainer.playerConnection.seekToNext()
+                                                triggered = true
+                                            } else if (lock == PlayerSwipeLock.DOWN && totalDy >= swipeThresholdPx) {
+                                                latestHaptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
+                                                stateContainer.playerConnection.seekToPrevious()
                                                 triggered = true
                                             } else if (lock == PlayerSwipeLock.HORIZONTAL) {
                                                 if (startPage == AppleMusicPlayerPage.Artwork && totalDx <= -swipeThresholdPx) {
