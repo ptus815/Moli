@@ -11,6 +11,7 @@ import android.os.IBinder
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -146,7 +147,7 @@ private fun LockScreen(player: Player) {
             model = metadata?.coverUrl,
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().androidx.compose.ui.draw.blur(72.dp),
         )
         Box(
             Modifier.fillMaxSize().background(
@@ -176,6 +177,14 @@ private fun LockScreen(player: Player) {
                 )
             }
 
+            Spacer(Modifier.height(24.dp))
+            AsyncImage(
+                model = metadata?.coverUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxWidth().androidx.compose.foundation.layout.aspectRatio(1f)
+                    .clip(RoundedCornerShape(20.dp)),
+            )
             Spacer(Modifier.weight(1f))
 
             // Glass control card.
@@ -183,14 +192,14 @@ private fun LockScreen(player: Player) {
                 modifier = Modifier.fillMaxWidth()
                     .clip(RoundedCornerShape(28.dp))
                     .background(Color.White.copy(alpha = 0.18f))
-                    .androidx.compose.foundation.border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(28.dp))
-                    .padding(horizontal = 22.dp, vertical = 18.dp),
+                    .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(28.dp))
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
                     text = metadata?.title.orEmpty(),
                     color = Color.White,
-                    fontSize = 19.sp,
+                    fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -199,7 +208,7 @@ private fun LockScreen(player: Player) {
                 Text(
                     text = metadata?.artists?.joinToString(" / ") { it.name }.orEmpty(),
                     color = Color.White.copy(alpha = 0.75f),
-                    fontSize = 16.sp,
+                    fontSize = 15.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
@@ -269,7 +278,7 @@ private fun LockScreenCircleButton(systemName: String, onClick: () -> Unit) {
         modifier = Modifier.size(54.dp)
             .clip(androidx.compose.foundation.shape.CircleShape)
             .background(Color.White.copy(alpha = 0.22f))
-            .androidx.compose.foundation.border(1.dp, Color.White.copy(alpha = 0.35f), androidx.compose.foundation.shape.CircleShape)
+            .border(1.dp, Color.White.copy(alpha = 0.35f), androidx.compose.foundation.shape.CircleShape)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
