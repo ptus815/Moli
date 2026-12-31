@@ -62,26 +62,6 @@ jobs:
           path: .glasmio-ci
           persist-credentials: false
 
-      # Local fixes for Glasmio that upstream has not taken yet. Keep the build green when upstream
-      # moves on: a patch that no longer applies is skipped with a warning instead of failing the run.
-      - name: Apply local Glasmio patches
-        run: |
-          applied=()
-          for patch in "$GITHUB_WORKSPACE"/patches/*.patch; do
-            [ -e "$patch" ] || continue
-            name="$(basename "$patch")"
-            if git -C .glasmio-ci apply --3way "$patch"; then
-              echo "Applied patches/$name"
-              applied+=("$patch")
-            else
-              # A failed 3-way apply leaves conflict markers behind: go back to a clean tree and
-              # put back only the patches that already applied.
-              git -C .glasmio-ci reset --hard >/dev/null
-              for ok in "${applied[@]}"; do git -C .glasmio-ci apply --3way "$ok" || true; done
-              echo "::warning title=Glasmio patch skipped::patches/$name did not apply to $(git -C .glasmio-ci rev-parse --short HEAD); building unpatched Glasmio."
-            fi
-          done
-
       - name: Place Glasmio beside Moli
         run: mv "$GITHUB_WORKSPACE/.glasmio-ci" "$GITHUB_WORKSPACE/../Glasmio"
 
