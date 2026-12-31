@@ -39,7 +39,6 @@ import com.ljyh.mei.constants.LoopPlaybackKey
 import com.ljyh.mei.constants.CloudShuffleEnabledKey
 import com.ljyh.mei.constants.MusicQuality
 import com.ljyh.mei.constants.MusicLockScreenEnabledKey
-import com.ljyh.mei.constants.MusicLockScreenVendorConfirmedKey
 import com.ljyh.mei.constants.MusicQualityKey
 import com.ljyh.mei.constants.NoAudioSourceKey
 import com.ljyh.mei.constants.NotificationAction
@@ -87,21 +86,16 @@ fun PlaySetting() {
     val (loopPlayback, onLoopPlaybackChange) = rememberPreference(LoopPlaybackKey, true)
     // 默认关闭：锁屏接管是主动选择的行为，不该在用户不知情时自己弹出来。
     val (musicLockScreen, onMusicLockScreenChange) = rememberPreference(MusicLockScreenEnabledKey, false)
-    // 厂商 ROM 的两项私有开关读不到状态：用户确认过一次就不再重复问，除非锁屏真的没弹出来。
-    val (lockScreenVendorConfirmed, onLockScreenVendorConfirmed) =
-        rememberPreference(MusicLockScreenVendorConfirmedKey, false)
     var showLockScreenPermission by remember { mutableStateOf(false) }
     var lockScreenPermissionPending by remember { mutableStateOf(false) }
     var lockScreenLaunchFailed by remember { mutableStateOf(LockScreenPermissions.lastLaunchFailed) }
     val lockScreenOverlayGranted = LockScreenPermissions.hasOverlayPermission(context)
     val lockScreenFullScreenGranted = LockScreenPermissions.hasFullScreenIntentPermission(context)
     val lockScreenCanShow = lockScreenOverlayGranted || lockScreenFullScreenGranted
-    // 从后台拉起锁屏需要「显示在其他应用上层」或「全屏通知」；厂商 ROM 还要两项私有开关。
-    // 应用不能替用户打开它们，只能把用户送到对应页面，再在返回时自动接上开关。
+    // 厂商 ROM 上只开「显示悬浮窗」不够：还要「锁屏显示」「后台弹出界面」，而这两项读不到状态，
+    // 应用也不能替用户打开。所以在这类系统上，每次打开开关都要由用户看着清单确认一次。
     val onMusicLockScreenToggle: (Boolean) -> Unit = { enabled ->
-        val needsVendorGuide = LockScreenPermissions.needsVendorConfirmation &&
-            (!lockScreenVendorConfirmed || LockScreenPermissions.lastLaunchFailed)
-        if (enabled && (!lockScreenCanShow || needsVendorGuide)) {
+        if (enabled && (!lockScreenCanShow || LockScreenPermissions.needsVendorConfirmation)) {
             showLockScreenPermission = true
             onMusicLockScreenChange(false)
         } else {
@@ -149,9 +143,13 @@ fun PlaySetting() {
         lockScreenLaunchFailed = LockScreenPermissions.lastLaunchFailed
         if (lockScreenPermissionPending) {
             lockScreenPermissionPending = false
-            if (LockScreenPermissions.canShowFromBackground(context)) {
-                onLockScreenVendorConfirmed(true)
+            // 原生系统没有厂商开关，检测到通路就自动接上；厂商 ROM 回来再确认一次那三项。
+            if (!LockScreenPermissions.needsVendorConfirmation &&
+                LockScreenPermissions.canShowFromBackground(context)
+            ) {
                 onMusicLockScreenChange(true)
+            } else {
+                showLockScreenPermission = true
             }
         }
     }
@@ -392,13 +390,12 @@ fun PlaySetting() {
                     LockScreenPermissions.openSettings(context)
                 },
             ),
-            // 只有「悬浮窗 / 全屏通知」这条通路真的通了，才允许不去设置页直接打开。
+            // 悬浮窗 / 全屏通知这条通路必须先通；厂商 ROM 上另外两项由用户在这颗按钮上确认。
             if (lockScreenCanShow) {
                 GlasmioAlertButtonSpec(
                     label = stringResource(R.string.music_lock_screen_permission_already),
                     onClick = {
                         showLockScreenPermission = false
-                        onLockScreenVendorConfirmed(true)
                         LockScreenPermissions.lastLaunchFailed = false
                         onMusicLockScreenChange(true)
                     },

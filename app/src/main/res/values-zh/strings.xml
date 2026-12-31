@@ -409,7 +409,7 @@
     <string name="music_lock_screen">音乐锁屏</string>
     <string name="music_lock_screen_description">播放音乐时息屏后显示 Moli 专属锁屏界面</string>
     <string name="music_lock_screen_permission_title">锁屏显示需要授权</string>
-    <string name="music_lock_screen_permission_message_vendor">锁屏要接管系统锁屏，需要在系统权限页打开这三项。应用不能替你打开，只能把你送到那一页：</string>
+    <string name="music_lock_screen_permission_message_vendor">锁屏要接管系统锁屏，这三项必须全部打开，只开悬浮窗不够。应用不能替你打开，只能把你送到那一页：</string>
     <string name="music_lock_screen_permission_message_stock">从后台弹出锁屏，需要「显示悬浮窗」或「全屏通知」其中之一：</string>
     <string name="music_lock_screen_permission_item_overlay">显示悬浮窗</string>
     <string name="music_lock_screen_permission_item_background_popup">后台弹出界面</string>

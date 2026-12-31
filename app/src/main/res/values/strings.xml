@@ -409,7 +409,7 @@
     <string name="music_lock_screen">Music Lock Screen</string>
     <string name="music_lock_screen_description">Show the Moli lock screen while music is playing</string>
     <string name="music_lock_screen_permission_title">Allow the lock screen</string>
-    <string name="music_lock_screen_permission_message_vendor">To take over the lock screen, these three switches must be on in the system permission page. An app cannot turn them on for you — it can only take you to that page:</string>
+    <string name="music_lock_screen_permission_message_vendor">To take over the lock screen, all three switches must be on — Display over other apps alone is not enough. An app cannot turn them on for you — it can only take you to that page:</string>
     <string name="music_lock_screen_permission_message_stock">Popping the lock screen up from the background needs either Display over other apps or Full-screen notifications:</string>
     <string name="music_lock_screen_permission_item_overlay">Display over other apps</string>
     <string name="music_lock_screen_permission_item_background_popup">Background pop-ups</string>
