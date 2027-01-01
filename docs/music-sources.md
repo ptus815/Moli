@@ -10,6 +10,8 @@ QQ 音乐插件在独立仓库 [MeiloX-QQMusic-Source](https://github.com/MeiloX
 
 网易云音乐插件在独立仓库 [MeiloX-Netease-Source](https://github.com/MeiloX/MeiloX-Netease-Source) 维护，首次使用时默认安装，升级时保留已有账号。登录、歌单、FM、云盘、播客、消息和一起听仍使用原来的入口。可以在音源管理中禁用或移除，移除后不会自动重装。
 
+汽水音乐插件随应用内置，首次启动时自动安装，无需从插件市场导入。游客可以搜索、浏览推荐和歌单、查看歌词并播放公开音频；在音源详情填写本人 PC Cookie 后可读取账号与个人歌单。移除后不会自动重装。插件源码与打包见 [Moli-Qishui-Source](https://github.com/ptus815/Moli-Qishui-Source)。
+
 ## 打开网易云音乐链接
 
 在「设置 → 通用 → 默认打开链接」中选择要用 MeiloX 打开的网址。`music.163.com` 和 `y.music.163.com` 支持单曲、歌单、专辑和歌手，`st.music.163.com` 支持一起听邀请。打开单曲会播放并展开播放器，一起听邀请需要确认后才会加入。

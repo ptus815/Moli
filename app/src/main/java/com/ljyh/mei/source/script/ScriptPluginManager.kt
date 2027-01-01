@@ -104,6 +104,7 @@ class ScriptPluginManager @Inject constructor(
         val incomplete = PluginInstallJournal.recover(root) { fingerprint(it, installed = true) }
         try {
             BundledSourceProvisioner.ensure(context, root, secrets)
+            BundledQishuiProvisioner.ensure(context, root)
             mutableStartupError.value = if (incomplete.isEmpty()) null else context.getString(R.string.source_notice_incomplete_install)
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (_: Exception) {
