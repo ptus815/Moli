@@ -77,6 +77,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.State
 import androidx.compose.runtime.SideEffect
@@ -1600,7 +1601,16 @@ class MainActivity : ComponentActivity() {
                                     LocalGlassBackdrop provides glassBackdrop,
                                 ) {
                                     val headerMotion = remember {
-                                        val entry = navController.currentEntry ?: MeiRoute(Screen.Home.route)
+                                        // Only the starting header key is needed here. Reading currentEntry
+                                        // directly would subscribe this whole page-content scope to every
+                                        // tab switch and page push.
+                                        val entry = Snapshot.takeSnapshot().run {
+                                            try {
+                                                enter { navController.currentEntry }
+                                            } finally {
+                                                dispose()
+                                            }
+                                        } ?: MeiRoute(Screen.Home.route)
                                         GlasmioNavHeaderMotion(entry.contentKey) { from, to, pop ->
                                             when {
                                                 usesTabMotion(from as String, to as String) ->

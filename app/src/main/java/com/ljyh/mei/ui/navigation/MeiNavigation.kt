@@ -2,6 +2,7 @@ package com.ljyh.mei.ui.navigation
 
 import android.content.Context
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -81,13 +82,15 @@ class MeiNavigator(
             Screen.Search.route -> searchReturnTabState.value
             else -> Screen.Home.route
         }
-    internal val selectedStack: List<MeiRoute>
-        get() = backStack.filterIsInstance<MeiRoute>().filter { it.tab == selectedTab }
+    // Navigation state is read from many derived states and page headers during composition.
+    // Cache the stack scans so each tab switch does one pass, not one per reader.
+    private val selectedStackState = derivedStateOf { stackFor(selectedTabState.value) }
+    private val currentEntryState = derivedStateOf { entryFor(selectedTabState.value) }
 
-    val currentEntry: MeiRoute?
-        get() = backStack.asReversed().firstOrNull { (it as? MeiRoute)?.tab == selectedTab } as? MeiRoute
-    val currentRoute: String?
-        get() = currentEntry?.route
+    internal val selectedStack: List<MeiRoute> get() = selectedStackState.value
+
+    val currentEntry: MeiRoute? get() = currentEntryState.value
+    val currentRoute: String? get() = currentEntryState.value?.route
 
     val currentBackStackEntry: MeiNavBackStackEntry?
         get() = currentEntry?.let(::backStackEntry)
@@ -98,10 +101,18 @@ class MeiNavigator(
     internal fun backStackEntry(entry: MeiRoute): MeiNavBackStackEntry =
         MeiNavBackStackEntry(entry.route, handleFor(entry))
 
+    // Mutations must not observe the cached snapshot of this tab: read the live stack.
+    private fun stackFor(tab: String): List<MeiRoute> =
+        backStack.filterIsInstance<MeiRoute>().filter { it.tab == tab }
+
+    private fun entryFor(tab: String): MeiRoute? =
+        backStack.asReversed().firstOrNull { (it as? MeiRoute)?.tab == tab } as? MeiRoute
+
     fun navigate(route: String) {
-        if (currentRoute == route) return
+        val tab = selectedTab
+        if (entryFor(tab)?.route == route) return
         usesTabTransition = false
-        addDetail(route, selectedStack.size)
+        addDetail(route, stackFor(tab).size)
     }
 
     fun navigateTopLevel(route: String) {
@@ -111,28 +122,31 @@ class MeiNavigator(
             val root = MeiRoute(route, tab = route)
             if (root !in backStack) backStack.add(root)
             selectedTabState.value = route
-        } else if (selectedStack.size > 1) {
-            usesTabTransition = false
-            selectedStack.drop(1).forEach(::remove)
         } else {
-            currentBackStackEntry?.savedStateHandle?.set("scrollToTop", true)
+            val stack = stackFor(route)
+            if (stack.size > 1) {
+                usesTabTransition = false
+                stack.drop(1).forEach(::remove)
+            } else {
+                entryFor(route)?.let(::backStackEntry)?.savedStateHandle?.set("scrollToTop", true)
+            }
         }
     }
 
     fun selectTabPage(tab: String, route: String) {
-        val previous = currentEntry
+        val previous = entryFor(selectedTab)
         if (selectedTab != tab) navigateTopLevel(tab)
-        val stack = selectedStack
+        val stack = stackFor(selectedTab)
         val existingPage = stack.getOrNull(1)?.route == route
         stack.drop(if (existingPage) 2 else 1).forEach(::remove)
         if (!existingPage) addDetail(route, level = 1)
         usesTabTransition = previous?.let { from ->
-            currentEntry?.let { to -> usesTabMotion(from.contentKey, to.contentKey) }
+            entryFor(selectedTab)?.let { to -> usesTabMotion(from.contentKey, to.contentKey) }
         } == true
     }
 
     fun popBackStack(): Boolean {
-        val stack = selectedStack
+        val stack = stackFor(selectedTab)
         if (stack.size > 1) {
             usesTabTransition = false
             remove(stack.last())
@@ -147,7 +161,7 @@ class MeiNavigator(
     fun navigateUp(): Boolean = popBackStack()
 
     internal fun popTo(entry: MeiRoute): Boolean {
-        val stack = selectedStack
+        val stack = stackFor(selectedTab)
         val index = stack.indexOf(entry)
         if (index !in 0 until stack.lastIndex) return false
         Snapshot.withMutableSnapshot {

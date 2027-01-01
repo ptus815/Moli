@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.LinearProgressIndicator
@@ -24,12 +25,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -98,15 +102,24 @@ fun DownloadManageScreen(
     val downloadDao = remember(context) { AppDatabase.getDatabase(context).downloadDao() }
     val allTasksFlow = remember(downloadDao) { downloadDao.getAll() }
     val allTasks by allTasksFlow.collectAsState(initial = emptyList())
-    var selectedFilter by remember { mutableStateOf(DownloadFilter.All) }
+    var selectedFilter by rememberSaveable { mutableStateOf(DownloadFilter.All) }
     val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
     val taskAggregation = remember(allTasks) { aggregateDownloadTasks(allTasks) }
     val filteredTasks = taskAggregation.tasksByFilter.getValue(selectedFilter)
+    val resources = LocalResources.current
+    val filterTabs = remember(resources, taskAggregation.counts) {
+        DownloadFilter.entries.map { filter ->
+            filter to "${resources.getString(filter.titleRes)} ${taskAggregation.counts.getValue(filter)}"
+        }
+    }
+    val listState = rememberLazyListState()
+    LaunchedEffect(selectedFilter) { listState.scrollToItem(0) }
 
     MeiloXPinnedListPage(
         title = stringResource(R.string.download_management),
         bottomPadding = insets.calculateBottomPadding(),
         verticalArrangement = Arrangement.spacedBy(0.dp),
+        listState = listState,
         onNavigateBack = if (isNavigationTab) null else ({ navController.navigateUp() }),
         actions = {
             listOfNotNull(
@@ -127,9 +140,9 @@ fun DownloadManageScreen(
     ) {
         item(key = "download-filters") {
             GlasmioScrollableTabRow(
-                items = DownloadFilter.entries.map { it to "${stringResource(it.titleRes)} ${taskAggregation.counts.getValue(it)}" },
+                items = filterTabs,
                 selected = selectedFilter,
-                onSelected = { selectedFilter = it },
+                onSelected = { if (it != selectedFilter) selectedFilter = it },
                 modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
             )
         }

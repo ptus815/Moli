@@ -8,8 +8,8 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.asPaddingValues
 import android.net.Uri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ljyh.mei.source.api.ProviderIds
 import com.ljyh.mei.ui.screen.source.SourceProfileState
 import com.ljyh.mei.ui.screen.source.SourceProfileViewModel
@@ -43,7 +43,7 @@ import com.ljyh.mei.ui.screen.account.rememberNeteaseSessionType
 fun SettingScreen() {
     val navController = LocalNavController.current
     val profileViewModel: SourceProfileViewModel = hiltViewModel(LocalActivity.current as ComponentActivity)
-    val profile by profileViewModel.state.collectAsState()
+    val profile by profileViewModel.state.collectAsStateWithLifecycle()
     val openAccount = sourceProfileClick(profileViewModel, profile.providerId)
     val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
     val extensionScreens = androidx.compose.runtime.remember(profile.featureRoutes) {
