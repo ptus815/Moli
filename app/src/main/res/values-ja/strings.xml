@@ -295,6 +295,14 @@
   <string name="about_update_available_message">バージョン %1$s が利用可能です。現在 %2$s を使用しています。</string>
   <string name="about_update_changelog">更新内容</string>
   <string name="about_open_update">更新を表示</string>
+  <string name="about_update_download">ダウンロード</string>
+  <string name="about_update_downloading">アップデートをダウンロード中…</string>
+  <string name="about_update_install">インストール</string>
+  <string name="about_update_retry">再試行</string>
+  <string name="about_update_open_browser">ブラウザで開く</string>
+  <string name="about_update_download_failed">ダウンロード失敗: %1$s</string>
+  <string name="about_update_allow_install">提供元不明のアプリのインストールを許可してから、戻って「インストール」をタップしてください。</string>
+  <string name="about_update_ready">アップデートのダウンロードが完了しました。</string>
   <string name="about_beta_download_login_required">Nightly ビルドをダウンロードするには GitHub アカウントにサインインしてください</string>
   <string name="about_update_up_to_date_title">最新の状態です</string>
   <string name="about_update_up_to_date_message">最新のバージョン %1$s を使用しています。</string>

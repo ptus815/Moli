@@ -5,15 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioManager
-import android.os.Build
-import android.provider.Settings
 import androidx.annotation.OptIn
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,20 +31,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.foundation.layout.size
 import androidx.compose.ui.graphics.LayerOutsets
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -55,7 +46,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
-import com.ljyh.mei.R
 import com.ljyh.mei.constants.PlayerHorizontalPadding
 import com.ljyh.mei.constants.ProgressBarStyle
 import com.ljyh.mei.constants.ProgressBarStyleKey
@@ -79,12 +69,18 @@ fun PlayerControlsSection(
     queueVisible: Boolean,
     onLyricClick: () -> Unit,
     onPlaylistClick: () -> Unit,
+    onSleepTimerClick: () -> Unit = {},
+    onAddToPlaylistClick: () -> Unit = {},
+    onDownloadClick: () -> Unit = {},
+    onCommentClick: () -> Unit = {},
+    onMoreClick: () -> Unit = {},
     isCompact: Boolean = false,
     controlSpacing: Dp? = null,
     onProgressTrackTopChanged: ((Float) -> Unit)? = null,
     onQualityMenuVisibilityChanged: (Boolean) -> Unit = {},
     viewportBounds: Rect? = null,
 ) {
+    val context = LocalContext.current
     val isFM = playerConnection.isFMMode.collectAsStateWithLifecycle()
     val spacerHeight = (controlSpacing ?: if (isCompact) 8.dp else 24.dp).coerceAtMost(24.dp)
 
@@ -127,11 +123,18 @@ fun PlayerControlsSection(
 
             Spacer(Modifier.height(10.dp))
 
-            BitChordBottomActionRow(
+            PlayerActionToolbar(
                 lyricsVisible = lyricsVisible,
                 queueVisible = queueVisible,
                 onLyricClick = onLyricClick,
                 onPlaylistClick = onPlaylistClick,
+                onSleepTimerClick = onSleepTimerClick,
+                onAddToPlaylistClick = onAddToPlaylistClick,
+                onDownloadClick = onDownloadClick,
+                onCommentClick = onCommentClick,
+                onMoreClick = onMoreClick,
+                topSpacing = 0.dp,
+                onBluetoothClick = { openSystemBluetooth(context) },
                 modifier = Modifier
                     .padding(horizontal = PlayerHorizontalPadding)
                     .playerAdditiveBlend(),
@@ -145,7 +148,7 @@ fun PlayerControlsSection(
     }
 }
 
-/** BitChord 风格底部音量滑条，双向同步系统媒体音量。 */
+/** 底部音量滑条，双向同步系统媒体音量。 */
 @Composable
 private fun PlayerVolumeSlider(modifier: Modifier = Modifier) {
     val context = LocalContext.current
@@ -267,110 +270,6 @@ private fun PlayerVolumeSlider(modifier: Modifier = Modifier) {
             tint = Color.White.copy(alpha = 0.56f),
             size = 15.dp,
             weight = FontWeight.Medium,
-        )
-    }
-}
-
-/** BitChord 风格底部三键栏：歌词 | 音频输出切换 | 播放队列。 */
-@Composable
-private fun BitChordBottomActionRow(
-    lyricsVisible: Boolean,
-    queueVisible: Boolean,
-    onLyricClick: () -> Unit,
-    onPlaylistClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val context = LocalContext.current
-    val pressedAlpha = 0.6f
-
-    Row(
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier
-            .fillMaxWidth()
-            .alpha(0.68f),
-    ) {
-        PlayerPageActionButton(
-            systemName = if (lyricsVisible) "quote.bubble.fill" else "quote.bubble",
-            contentDescription = stringResource(R.string.player_action_lyrics),
-            isSelected = lyricsVisible,
-            pressedAlpha = pressedAlpha,
-            onClick = onLyricClick,
-        )
-
-        ShadowedIconButton(
-            pressedAlpha = pressedAlpha,
-            onClick = { openSystemAudioOutputSwitcher(context) },
-        ) {
-            AirPlayAudioIcon(
-                tint = Color.White,
-                modifier = Modifier.size(24.dp),
-            )
-        }
-
-        PlayerPageActionButton(
-            systemName = "list.bullet",
-            contentDescription = stringResource(R.string.player_action_queue),
-            isSelected = queueVisible,
-            iconSize = 22.dp,
-            iconWeight = FontWeight.SemiBold,
-            pressedAlpha = pressedAlpha,
-            onClick = onPlaylistClick,
-        )
-    }
-}
-
-/** BitChord / Apple Music 同款 AirPlay 音频输出图标（三层同心圆弧 + 底部实心三角）。 */
-@Composable
-private fun AirPlayAudioIcon(
-    tint: Color,
-    modifier: Modifier = Modifier,
-) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val cx = w / 2f
-        val cy = h * 0.46f
-        val strokeWidth = w * 0.082f
-        val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-
-        // Three concentric arcs open at the bottom for the triangle
-        val radii = floatArrayOf(w * 0.42f, w * 0.28f, w * 0.14f)
-        for (r in radii) {
-            drawArc(
-                color = tint,
-                startAngle = 132f,
-                sweepAngle = 276f,
-                useCenter = false,
-                topLeft = Offset(cx - r, cy - r),
-                size = Size(r * 2f, r * 2f),
-                style = stroke,
-            )
-        }
-
-        // Solid upward triangle at the bottom center
-        val triPath = Path().apply {
-            moveTo(cx, h * 0.57f)
-            lineTo(cx - w * 0.23f, h * 0.89f)
-            lineTo(cx + w * 0.23f, h * 0.89f)
-            close()
-        }
-        drawPath(path = triPath, color = tint)
-    }
-}
-
-private fun openSystemAudioOutputSwitcher(context: Context) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        val panelIntent = Intent(Settings.Panel.ACTION_VOLUME)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (runCatching { context.startActivity(panelIntent) }.isSuccess) return
-    }
-    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-    runCatching {
-        audioManager.adjustStreamVolume(
-            AudioManager.STREAM_MUSIC,
-            AudioManager.ADJUST_SAME,
-            AudioManager.FLAG_SHOW_UI,
         )
     }
 }

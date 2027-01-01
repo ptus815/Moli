@@ -300,6 +300,14 @@
     <string name="about_update_available_message">發現版本 %1$s，目前使用的是 %2$s。</string>
     <string name="about_update_changelog">更新內容</string>
     <string name="about_open_update">查看更新</string>
+    <string name="about_update_download">立即下載</string>
+    <string name="about_update_downloading">正在下載安裝包…</string>
+    <string name="about_update_install">立即安裝</string>
+    <string name="about_update_retry">重試下載</string>
+    <string name="about_update_open_browser">瀏覽器下載</string>
+    <string name="about_update_download_failed">下載失敗：%1$s</string>
+    <string name="about_update_allow_install">請先允許安裝未知應用程式，然後返回點擊「立即安裝」</string>
+    <string name="about_update_ready">安裝包已下載完成，點擊即可安裝。</string>
     <string name="about_beta_download_login_required">下載每夜版需要登入 GitHub 帳號</string>
     <string name="about_update_up_to_date_title">已是最新版本</string>
     <string name="about_update_up_to_date_message">目前已是最新版本 %1$s。</string>

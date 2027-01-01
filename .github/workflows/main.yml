@@ -140,6 +140,7 @@ jobs:
         shell: bash
         env:
           BUILD_TYPE: ${{ inputs.build_type || 'release' }}
+          PUBLISH_RELEASE: ${{ inputs.publish_release || false }}
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
           ALIAS: ${{ secrets.ALIAS }}
           KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
@@ -147,17 +148,25 @@ jobs:
         run: |
           set -euo pipefail
           BUILD_TOOLS="${ANDROID_HOME}/build-tools/37.0.0"
+          is_formal_release="false"
+          if [[ "${GITHUB_REF}" == refs/tags/* || "$PUBLISH_RELEASE" == "true" ]]; then
+            is_formal_release="true"
+          fi
 
           if [[ "$BUILD_TYPE" == "debug" ]]; then
             metadata_file="app/build/outputs/apk/debug/output-metadata.json"
             version_name="$(jq -r '.elements[0].versionName // "0.0.0"' "$metadata_file")"
-            artifact_name="Moli-${version_name}-debug-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}.apk"
+            artifact_name="Moli-${version_name}-debug.apk"
             cp app/build/outputs/apk/debug/app-debug.apk "$artifact_name"
             signing_mode="debug"
           else
             metadata_file="app/build/outputs/apk/release/output-metadata.json"
             version_name="$(jq -r '.elements[0].versionName // "0.0.0"' "$metadata_file")"
-            artifact_name="Moli-${version_name}-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}.apk"
+            if [[ "$is_formal_release" == "true" ]]; then
+              artifact_name="Moli-${version_name}.apk"
+            else
+              artifact_name="Moli-${version_name}-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}.apk"
+            fi
             unsigned_apk="app/build/outputs/apk/release/app-release-unsigned.apk"
             aligned_apk="/tmp/moli-aligned.apk"
 
@@ -199,7 +208,6 @@ jobs:
 
           "$BUILD_TOOLS/apksigner" verify --print-certs "$artifact_name"
 
-          release_date="$(TZ=Asia/Shanghai date +%y%m%d)"
           release_date_iso="$(TZ=Asia/Shanghai date +%Y-%m-%d)"
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             tag_name="${GITHUB_REF#refs/tags/}"
@@ -214,7 +222,7 @@ jobs:
             echo "artifact_name=${artifact_name}"
             echo "version_name=${version_name}"
             echo "tag_name=${tag_name}"
-            echo "release_name=${release_date_iso}_${version_name}"
+            echo "release_name=${version_name}"
             echo "release_date=${release_date_iso}"
             echo "signing_mode=${signing_mode}"
           } >> "$GITHUB_OUTPUT"
@@ -374,13 +382,20 @@ jobs:
           fi
 
           if gh release view "$TAG_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG_NAME}" \
+              -f sha="$GITHUB_SHA" -F force=true >/dev/null || true
+            old_assets=$(gh release view "$TAG_NAME" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+            for asset in $old_assets; do
+              gh release delete-asset "$TAG_NAME" "$asset" -R "$GITHUB_REPOSITORY" --yes || true
+            done
             gh release upload "$TAG_NAME" "release-artifact/${ARTIFACT_NAME}" -R "$GITHUB_REPOSITORY" --clobber
-            gh release edit "$TAG_NAME" -R "$GITHUB_REPOSITORY" --title "$RELEASE_NAME" --notes-file "$notes_file"
+            gh release edit "$TAG_NAME" -R "$GITHUB_REPOSITORY" --title "$RELEASE_NAME" --notes-file "$notes_file" --latest
           else
             gh release create "$TAG_NAME" "release-artifact/${ARTIFACT_NAME}" \
               -R "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
               --title "$RELEASE_NAME" \
-              --notes-file "$notes_file"
+              --notes-file "$notes_file" \
+              --latest
           fi
           rm -f "$notes_file"

@@ -75,6 +75,13 @@ class AppContext : Application(), SingletonImageLoader.Factory {
 
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_UI_HIDDEN && !android.os.Process.isIsolated()) {
+            runCatching { SingletonImageLoader.get(this).memoryCache?.clear() }
+        }
+    }
+
     override fun newImageLoader(context: PlatformContext): ImageLoader {
         val headerInterceptor = Interceptor { chain ->
             val newRequest = chain.request().newBuilder()
@@ -83,6 +90,9 @@ class AppContext : Application(), SingletonImageLoader.Factory {
             chain.proceed(newRequest)
         }
         val okHttpClient = OkHttpClient.Builder()
+            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .connectionPool(okhttp3.ConnectionPool(5, 30, java.util.concurrent.TimeUnit.SECONDS))
             .addInterceptor(headerInterceptor)
             .build()
 
@@ -90,7 +100,7 @@ class AppContext : Application(), SingletonImageLoader.Factory {
             .crossfade(false)
             .memoryCache {
                 MemoryCache.Builder()
-                    .maxSizePercent(this, 0.25)
+                    .maxSizePercent(this, 0.15)
                     .build()
             }
             .diskCache {

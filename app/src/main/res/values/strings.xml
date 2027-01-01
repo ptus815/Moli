@@ -300,6 +300,14 @@
     <string name="about_update_available_message">Version %1$s is available. You are using %2$s.</string>
     <string name="about_update_changelog">What\'s new</string>
     <string name="about_open_update">View Update</string>
+    <string name="about_update_download">Download</string>
+    <string name="about_update_downloading">Downloading update…</string>
+    <string name="about_update_install">Install</string>
+    <string name="about_update_retry">Retry</string>
+    <string name="about_update_open_browser">Open in Browser</string>
+    <string name="about_update_download_failed">Download failed: %1$s</string>
+    <string name="about_update_allow_install">Allow installing unknown apps, then return and tap Install.</string>
+    <string name="about_update_ready">Update downloaded and ready to install.</string>
     <string name="about_beta_download_login_required">Sign in to your GitHub account to download nightly builds</string>
     <string name="about_update_up_to_date_title">You’re Up to Date</string>
     <string name="about_update_up_to_date_message">You are using the latest version, %1$s.</string>

@@ -113,6 +113,7 @@ import com.ljyh.mei.ui.component.player.component.playerAdditiveLayer
 import com.ljyh.mei.ui.component.player.overlay.PlayerOverlayHandler
 import com.ljyh.mei.ui.component.player.state.PlayerStateContainer
 import com.ljyh.mei.ui.component.sheet.BottomSheet
+import com.ljyh.mei.ui.model.MoreAction
 import io.github.neoruaa.glasmio.scaffold.GlasmioBottomSheetState
 import io.github.neoruaa.glasmio.scaffold.HorizontalSwipeDirection
 import io.github.neoruaa.glasmio.glass.trackBackdropPosition
@@ -990,6 +991,11 @@ internal fun AppleMusicPlayer(
                                     if (showQueue) page = AppleMusicPlayerPage.Artwork
                                     else overlayHandler.showPlaylist()
                                 },
+                                onSleepTimerClick = overlayHandler::showSleepTimer,
+                                onAddToPlaylistClick = { mediaMetadata?.let(overlayHandler::showAddToPlaylist) },
+                                onDownloadClick = { overlayHandler.handleMoreAction(MoreAction.DOWNLOAD) },
+                                onCommentClick = { overlayHandler.handleMoreAction(MoreAction.COMMENT, mediaMetadata) },
+                                onMoreClick = overlayHandler::showMoreAction,
                                 isCompact = isCompactControls,
                                 controlSpacing = with(density) { controlGap.toDp() },
                                 onProgressTrackTopChanged = { progressTrackTopInRoot = it },

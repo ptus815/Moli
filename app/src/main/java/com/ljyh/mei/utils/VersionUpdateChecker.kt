@@ -152,7 +152,7 @@ object VersionUpdateChecker {
         } ?: return VersionUpdateResult.Failed
         if (release.boolean("draft") == true) return VersionUpdateResult.Failed
         val asset = release.apkAsset() ?: return VersionUpdateResult.Failed
-        val match = APK_NAME_PATTERN.matchEntire(asset.string("name") ?: return VersionUpdateResult.Failed)
+        val match = APK_VERSION_PATTERN.matchEntire(asset.string("name") ?: return VersionUpdateResult.Failed)
             ?: return VersionUpdateResult.Failed
         val version = parseVersion(match.groupValues[1]) ?: return VersionUpdateResult.Failed
         val downloadUrl = asset.string("browser_download_url") ?: return VersionUpdateResult.Failed
@@ -470,5 +470,6 @@ object VersionUpdateChecker {
         "^[vV]?(\\d+(?:\\.\\d+)*)(-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$",
     )
     private val APK_NAME_PATTERN = Regex("^(?:Moli|MeiloX)-(.+)-(\\d+)(?:\\.([1-9][0-9]*))?\\.apk$")
+    private val APK_VERSION_PATTERN = Regex("^(?:Moli|MeiloX)-(\\d+(?:\\.\\d+)*)(?:-[0-9A-Za-z.-]+)?\\.apk$")
     private val SHA_PATTERN = Regex("^[0-9a-fA-F]{40}$")
 }
